@@ -116,6 +116,8 @@ final class AccountSlotStore: ObservableObject {
     @Published private(set) var products: [Product] = []
     @Published private(set) var entitlementState = AccountSlotEntitlementState()
     @Published private(set) var isLoadingProducts: Bool = false
+    /// True once a product request has finished (successfully or not).
+    @Published private(set) var hasAttemptedProductLoad: Bool = false
     @Published private(set) var isRefreshingEntitlements: Bool = false
 
     private var transactionUpdatesTask: Task<Void, Never>?
@@ -163,6 +165,11 @@ final class AccountSlotStore: ObservableObject {
         )
     }
 
+    /// StoreKit answers with an empty list (not an error) while in-app purchases are not yet available on the App Store.
+    var purchaseOptionsAreUnavailable: Bool {
+        nextRequiredProductID != nil && nextProduct == nil && hasAttemptedProductLoad && !isLoadingProducts
+    }
+
     func canAddAccount(currentCount: Int) -> Bool {
         AccountSlotPolicy.canAddAccount(currentCount: currentCount, purchasedProductIDs: entitlementState.purchasedProductIDs)
     }
@@ -175,7 +182,10 @@ final class AccountSlotStore: ObservableObject {
 
     func loadProducts() async {
         isLoadingProducts = true
-        defer { isLoadingProducts = false }
+        defer {
+            isLoadingProducts = false
+            hasAttemptedProductLoad = true
+        }
 
         do {
             let loadedProducts = try await Product.products(for: AccountSlotPolicy.allProductIDs)

@@ -67,10 +67,7 @@ struct AddAccountView: View {
                 .foregroundStyle(.secondary)
 #endif
         } else if accountSlotStore.nextRequiredProductID != nil {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Loading purchase options…").foregroundStyle(.secondary)
-            }
+            AccountSlotStatusView()
         } else {
             Text("You have reached the maximum supported account limit.")
                 .foregroundStyle(.secondary)
@@ -116,6 +113,35 @@ struct AddAccountView: View {
                     type: .error
                 )
             )
+        }
+    }
+}
+
+/// Shown instead of a purchase button while slot products load, or when the App Store has none to offer.
+struct AccountSlotStatusView: View {
+    @EnvironmentObject private var accountSlotStore: AccountSlotStore
+
+    var body: some View {
+        if accountSlotStore.purchaseOptionsAreUnavailable {
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Extra account slots aren't available yet")
+                    Text("The App Store didn't return any purchase options. Try again later.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 8)
+                Button("Try Again") {
+                    Task { await accountSlotStore.loadProducts() }
+                }
+            }
+        } else {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading purchase options…")
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 }

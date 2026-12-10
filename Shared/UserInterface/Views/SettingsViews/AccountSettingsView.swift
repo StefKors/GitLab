@@ -117,11 +117,7 @@ struct AccountSettingsView: View {
                         }
                         .buttonStyle(.plain)
                     } else if accountSlotStore.nextRequiredProductID != nil {
-                        HStack {
-                            ProgressView()
-                            Text("Loading account slot purchase options...")
-                                .foregroundStyle(.secondary)
-                        }
+                        AccountSlotStatusView()
                     } else {
                         HStack {
                             Text("Maximum supported account limit unlocked.")
@@ -178,8 +174,7 @@ struct AccountSettingsView: View {
                         .disabled(accountSlotStore.isLoadingProducts || accountSlotStore.isRefreshingEntitlements)
 #endif
                     } else if accountSlotStore.nextRequiredProductID != nil {
-                        Text("Loading account slot purchase options...")
-                            .foregroundStyle(.secondary)
+                        AccountSlotStatusView()
                     } else {
                         Text("Maximum supported account limit unlocked.")
                             .foregroundStyle(.secondary)
