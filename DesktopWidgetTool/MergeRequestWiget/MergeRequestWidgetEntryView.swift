@@ -16,7 +16,7 @@ struct MergeRequestWidgetEntryView: View {
     @ViewBuilder
     var body: some View {
         switch family {
-        case .systemExtraLarge:
+        case .systemExtraLarge, .systemExtraLargePortrait:
             ExtraLargeMergeRequestWidgetInterface(
                 mergeRequests: entry.mergeRequests.filter({ $0.type == entry.selectedView}),
                 accounts: entry.accounts,
@@ -39,7 +39,7 @@ struct MergeRequestWidgetEntryView: View {
                 repos: entry.repos,
                 selectedView: entry.selectedView
             )
-        case .systemSmall:
+        case .systemSmall, .accessoryCircular, .accessoryRectangular, .accessoryInline:
             MediumMergeRequestWidgetInterface(
                 mergeRequests: entry.mergeRequests.filter({ $0.type == entry.selectedView}),
                 accounts: entry.accounts,

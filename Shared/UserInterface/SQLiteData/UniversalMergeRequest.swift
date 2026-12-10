@@ -38,7 +38,8 @@ struct UniversalMergeRequest: FetchableRecord, Identifiable, Equatable, Codable,
         self.pullRequest = nil
         self.accountsId = account.id
         self.requestID = request.id
-        self.id = request.id.deletingPrefix("gid://").replacingOccurrences(of: "/", with: "-")
+        // Include the query type: the same MR/PR can be both authored and review-requested
+        self.id = request.id.deletingPrefix("gid://").replacingOccurrences(of: "/", with: "-") + "-\(type.rawValue)"
         self.provider = provider
         self.type = type
         self.createdAt = Date.from(request.createdAt) ?? Date.now
@@ -49,7 +50,7 @@ struct UniversalMergeRequest: FetchableRecord, Identifiable, Equatable, Codable,
         self.pullRequest = request
         self.accountsId = account.id
         self.requestID = request.id
-        self.id = request.id
+        self.id = "\(request.id)-\(type.rawValue)"
         self.provider = provider
         self.type = type
         self.createdAt = Date.from(request.createdAt) ?? Date.now

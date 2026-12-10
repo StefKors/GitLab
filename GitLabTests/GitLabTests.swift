@@ -19,12 +19,18 @@ class GitLabTests: XCTestCase {
         // Put teardown code here. This method is called after the invocation of each test method in the class.
     }
 
+    private static func calendar(offset: Int) -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: offset)!
+        return calendar
+    }
+
     func testGitLabDateParsing() throws {
 
         let input = "2023-10-16T15:03:08+02:00"
         let parsedDate = Date.from(input)
         if let parsedDate {
-            let cal = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .timeZone], from: parsedDate)
+            let cal = Self.calendar(offset: 7200).dateComponents([.year, .month, .day, .hour, .minute, .timeZone], from: parsedDate)
             XCTAssertEqual(cal.year, 2023)
             XCTAssertEqual(cal.month, 10)
             XCTAssertEqual(cal.day, 16)
@@ -87,7 +93,7 @@ class GitLabTests: XCTestCase {
             let parsedDate = Date.from(input)
             XCTAssertNotNil(parsedDate, "Failed to parse fractional-seconds timestamp: \(input)")
             if let parsedDate {
-                let cal = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: parsedDate)
+                let cal = Self.calendar(offset: 0).dateComponents([.year, .month, .day, .hour, .minute, .second], from: parsedDate)
                 XCTAssertEqual(cal.year, 2026)
                 XCTAssertEqual(cal.month, 8)
                 XCTAssertEqual(cal.day, 3)
@@ -104,7 +110,7 @@ class GitLabTests: XCTestCase {
         let parsedDate = Date.from(input)
         XCTAssertNotNil(parsedDate)
         if let parsedDate {
-            let cal = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: parsedDate)
+            let cal = Self.calendar(offset: 0).dateComponents([.year, .month, .day, .hour, .minute], from: parsedDate)
             XCTAssertEqual(cal.year, 2023)
             XCTAssertEqual(cal.month, 7)
             XCTAssertEqual(cal.day, 3)
