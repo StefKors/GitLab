@@ -8,145 +8,96 @@
 import SwiftUI
 import SQLiteData
 
-private enum SubmitState {
-    case readyToSubmit
-    case validating
-    case success(token: AccessToken)
-    case failed
-}
-
 struct GitLabAccountView: View {
+    var onComplete: () -> Void = {}
+
     @Dependency(\.defaultDatabase) private var database
-    @Environment(\.dismiss) private var dismiss
     @EnvironmentObject private var accountSlotStore: AccountSlotStore
-    @EnvironmentObject private var noticeState: NoticeState
     @FetchAll(Account.order(by: { $0.createdAt.desc() })) private var accounts: [Account]
 
-    @State private var token: String = ""
-    @State private var instance: String = "https://www.gitlab.com"
-
-    @State private var state: SubmitState = .readyToSubmit
-
-    var tokenInformation: AccessToken? {
-        if case .success(let token) = state {
-            return token
-        }
-
-        return nil
+    private enum Phase: Equatable {
+        case idle
+        case validating
+        case failed(String)
     }
 
-    var enableButton: Bool {
-        token.isEmpty || instance.isEmpty
-    }
+    @State private var phase: Phase = .idle
+    @State private var token = ""
+    @State private var instance = "https://gitlab.com"
+
+    private var isBusy: Bool { phase == .validating }
 
     var body: some View {
-        Section {
-            TextField("GitLab Token", text: $token, prompt: Text("Enter token here..."))
-                .onChange(of: token, initial: false) { _, _ in
-                    state = .readyToSubmit
-                }
+        VStack(alignment: .leading, spacing: 16) {
+            AccountFormField(label: "Access token") {
+                SecureField("Access token", text: $token, prompt: Text("glpat-…"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+            }
 
-            TextField("Base URL", text: $instance, prompt: Text("https://www.gitlab.com"))
-                .onChange(of: instance, initial: false) { _, _ in
-                    state = .readyToSubmit
-                }
+            AccountFormField(label: "GitLab URL") {
+                TextField("GitLab URL", text: $instance, prompt: Text("https://gitlab.com"))
+                    .labelsHidden()
+                    .textFieldStyle(.roundedBorder)
+                    .autocorrectionDisabled()
+            }
 
-            TokenInformationView(token: tokenInformation)
-
-        } header: {
-            Text("Account").bold()
-
-            Text("Create a read-only GitLab [access-token](https://gitlab.com/-/user_settings/personal_access_tokens/legacy/new) that the app can use to query the API with.")
+            Text("Create a read-only [access token](https://gitlab.com/-/user_settings/personal_access_tokens/legacy/new) and paste it here. Self-hosted? Enter your instance's URL.")
+                .font(.callout)
                 .foregroundStyle(.secondary)
-        } footer: {
-            Button("Close") {
-                dismiss()
+                .fixedSize(horizontal: false, vertical: true)
+
+            if case .failed(let message) = phase {
+                AccountFormError(message: message)
             }
 
-            switch state {
-            case .readyToSubmit:
-                Button(action: handleSubmit, label: {
-                    Text("Submit")
-                })
-                .buttonStyle(.borderedProminent)
-                .disabled(enableButton)
-            case .validating:
-                Button(action: {}, label: {
-                    Text("Validating...")
-                })
-                .buttonStyle(.bordered)
-                .disabled(true)
-            case .success:
-                Button(action: handleSave, label: {
-                    Text("Save")
-                })
-                .buttonStyle(.borderedProminent)
-            case .failed:
-                Button(role: .destructive, action: handleSubmit, label: {
-                    Text("Failed")
-                })
-            }
-        }
-    }
-
-    func handleSubmit() {
-        Task {
-            withAnimation {
-                self.state = .validating
-            }
-
-            if let validatedToken = await NetworkManagerGitLab.shared.validateToken(instance: instance, token: token) {
-                withAnimation {
-                    self.state = .success(token: validatedToken)
+            Button(action: submit) {
+                HStack(spacing: 8) {
+                    if isBusy { ProgressView().controlSize(.small) }
+                    Text(isBusy ? "Checking token…" : "Add Account")
                 }
-            } else {
-                withAnimation {
-                    self.state = .failed
-                }
+                .frame(maxWidth: .infinity)
             }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+            .disabled(token.isEmpty || instance.isEmpty || isBusy)
         }
+        .animation(.snappy(duration: 0.25), value: phase)
+        .onChange(of: token) { if case .failed = phase { phase = .idle } }
+        .onChange(of: instance) { if case .failed = phase { phase = .idle } }
     }
 
-    func handleSave() {
-        guard accountSlotStore.canAddAccount(currentCount: accounts.count) else {
-            noticeState.addNotice(
-                notice: NoticeMessage(
-                    label: "You have reached the free account limit. Buy another account slot to add more accounts.",
-                    type: .error
-                )
-            )
-            return
-        }
+    private func submit() {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        let instance = instance.trimmingCharacters(in: .whitespacesAndNewlines)
+        phase = .validating
 
-        addAccount(token: token, instance: instance)
-        dismiss()
-    }
-
-    func addAccount(token: String, instance: String) {
-        Task {
+        Task { @MainActor in
+            guard accountSlotStore.canAddAccount(currentCount: accounts.count) else {
+                phase = .failed(AccountSetupError.limitReached.localizedDescription)
+                return
+            }
+            guard await NetworkManagerGitLab.shared.validateToken(instance: instance, token: token) != nil else {
+                phase = .failed("GitLab didn't accept that token. Check the token and the URL, then try again.")
+                return
+            }
             do {
                 try await database.write { db in
                     try Account.insert(Account(token: token, instance: instance, provider: .GitLab))
                         .execute(db)
                 }
+                onComplete()
             } catch {
-                print("[Add GitLab Account] Failed to add account: \(error.localizedDescription)")
-                noticeState.addNotice(
-                    notice: NoticeMessage(
-                        label: "[Add GitLab Account] \(error.localizedDescription)",
-                        type: .error
-                    )
-                )
+                phase = .failed(error.localizedDescription)
             }
         }
     }
 }
 
 #Preview {
-    Form {
-        GitLabAccountView()
-    }
-    .scenePadding()
-    .formStyle(.grouped)
-    .textFieldStyle(RoundedBorderTextFieldStyle())
+    GitLabAccountView()
+        .padding(24)
+        .frame(width: 440)
+        .previewEnvironment()
 }

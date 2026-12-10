@@ -8,8 +8,17 @@
 import SwiftUI
 
 struct AccountListEmptyView: View {
+    var onAdd: () -> Void = {}
+
     var body: some View {
-        Text("Add your GitLab or GitHub Account")
+        EmptyStateView(
+            systemImage: "person.crop.circle.badge.plus",
+            title: "No accounts yet",
+            message: "Connect GitHub or GitLab to see your pull requests and merge requests."
+        ) {
+            Button("Add Account", action: onAdd)
+                .buttonStyle(.borderedProminent)
+        }
     }
 }
 

@@ -134,7 +134,7 @@ struct UserInterface: View {
                             results: results
                         )
                     } catch {
-                        reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save review requested requests: \(error.localizedDescription)")
+                        reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save review requested requests", error: error)
                     }
                 }
             case .GitHub:
@@ -150,7 +150,7 @@ struct UserInterface: View {
                             results: results
                         )
                     } catch {
-                        reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save review requested requests: \(error.localizedDescription)")
+                        reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save review requested requests", error: error)
                     }
                 }
             }
@@ -180,7 +180,7 @@ struct UserInterface: View {
             do {
                 try await removeAndInsertUniversal(.authoredMergeRequests, account: account, requests: requests)
             } catch {
-                reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save authored requests: \(error.localizedDescription)")
+                reportPersistenceFailure("[\(account.provider.rawValue)] Failed to save authored requests", error: error)
             }
         }
     }
@@ -334,7 +334,7 @@ struct UserInterface: View {
                                             try repoToUpdate.update(db)
                                         }
                                     } catch {
-                                        reportPersistenceFailure("[GitLab] Failed to update repo \(updatedRepo.name): \(error.localizedDescription)")
+                                        reportPersistenceFailure("[GitLab] Failed to update repo \(updatedRepo.name)", error: error)
                                     }
                                 }
                             } else {
@@ -354,7 +354,7 @@ struct UserInterface: View {
                                         try LaunchpadRepo.upsert(LaunchpadRepo.Draft(repo)).execute(db)
                                     }
                                 } catch {
-                                    reportPersistenceFailure("[GitLab] Failed to insert repo \(repo.name): \(error.localizedDescription)")
+                                    reportPersistenceFailure("[GitLab] Failed to insert repo \(repo.name)", error: error)
                                 }
                                 
                                 // Request widget refresh when repos are updated
@@ -412,7 +412,7 @@ struct UserInterface: View {
                                     try repoToUpdate.update(db)
                                 }
                             } catch {
-                                reportPersistenceFailure("[GitHub] Failed to update repo \(updatedRepo.name): \(error.localizedDescription)")
+                                reportPersistenceFailure("[GitHub] Failed to update repo \(updatedRepo.name)", error: error)
                             }
                             
                             // Request widget refresh when repos are updated
@@ -437,7 +437,7 @@ struct UserInterface: View {
                                 try LaunchpadRepo.upsert(LaunchpadRepo.Draft(repo)).execute(db)
                             }
                         } catch {
-                            reportPersistenceFailure("[GitHub] Failed to insert repo \(repo.name): \(error.localizedDescription)")
+                            reportPersistenceFailure("[GitHub] Failed to insert repo \(repo.name)", error: error)
                         }
                         
                         // Request widget refresh when repos are updated
@@ -514,6 +514,12 @@ struct UserInterface: View {
 
     private func reloadLaunchpadWidgetIfNeeded() {
         widgetTimelineReloader.scheduleReload(kind: "LaunchpadWidget")
+    }
+
+    /// Reports a failed operation, unless it only failed because its task was cancelled (e.g. the popover closed mid-refresh).
+    private func reportPersistenceFailure(_ message: String, error: Error) {
+        if error is CancellationError || (error as? URLError)?.code == .cancelled { return }
+        reportPersistenceFailure("\(message): \(error.localizedDescription)")
     }
 
     private func reportPersistenceFailure(_ message: String) {

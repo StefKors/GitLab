@@ -8,232 +8,262 @@
 import SwiftUI
 import SQLiteData
 
-private enum SubmitState {
-    case readyToSubmit
-    case validating
-    case success(token: String)
-    case failed
-}
-
 struct GitHubAccountView: View {
+    var onComplete: () -> Void = {}
+
     @Dependency(\.defaultDatabase) private var database
-    @Environment(\.dismiss) private var dismiss
+    @Environment(\.openURL) private var openURL
     @EnvironmentObject private var accountSlotStore: AccountSlotStore
     @EnvironmentObject private var noticeState: NoticeState
     @FetchAll(Account.order(by: { $0.createdAt.desc() })) private var accounts: [Account]
 
-    @State private var token: String = ""
-    @State private var instance: String = "https://api.github.com"
+    private enum Phase: Equatable {
+        case idle
+        case requestingCode
+        case awaitingApproval(GitHubDeviceFlow.DeviceCode)
+        case saving
+        case failed(String)
+    }
 
-    @State private var state: SubmitState = .readyToSubmit
-    @State private var oauthToken: GitHubOAuthToken?
-    @State private var deviceCode: GitHubDeviceFlow.DeviceCode?
+    @State private var phase: Phase = .idle
     @State private var signInTask: Task<Void, Never>?
-    @State private var signInError: String?
-    @Environment(\.openURL) private var openURL
+    @State private var didCopyCode = false
 
-    private var isDotCom: Bool {
-        guard let host = URL(string: instance)?.host?.lowercased() else { return false }
-        return host == "github.com" || host == "api.github.com"
-    }
-
-//    var tokenInformation: AccessToken? {
-//        if case .success(let token) = state {
-//            return token
-//        }
-//
-//        return nil
-//    }
-
-    private var enableButton: Bool {
-        token.isEmpty || instance.isEmpty
-    }
+    @State private var showsManualEntry = false
+    @State private var token = ""
+    @State private var instance = "https://github.com"
 
     var body: some View {
-        Section {
-            if isDotCom {
-                signInRow
+        VStack(alignment: .leading, spacing: 16) {
+            switch phase {
+            case .idle, .failed:
+                signInPrompt
+            case .requestingCode:
+                progress("Contacting GitHub…")
+            case .awaitingApproval(let code):
+                approval(code)
+            case .saving:
+                progress("Adding account…")
             }
 
-            TextField("GitHub Token", text: $token, prompt: Text("Enter token here..."))
-                .onChange(of: token, initial: false) { _, newValue in
-                    // Editing the token by hand discards the OAuth session
-                    if oauthToken?.accessToken != newValue {
-                        oauthToken = nil
-                        state = .readyToSubmit
-                    }
-                }
-
-            TextField("Base URL", text: $instance, prompt: Text("https://www.gitlab.com"))
-                .onChange(of: instance, initial: false) { _, _ in
-                    state = .readyToSubmit
-                }
-
-//            TokenInformationView(token: tokenInformation)
-
-        } header: {
-            Text("Account").bold()
-
-            Text("Create a classic read-only GitHub [access-token](https://github.com/settings/tokens) that the app can use to query the API with. You need at least repo, workflow, org, and user permissions.")
-                .foregroundStyle(.secondary)
-        } footer: {
-            Button("Close") {
-                signInTask?.cancel()
-                dismiss()
+            if case .failed(let message) = phase {
+                AccountFormError(message: message)
             }
 
-            switch state {
-            case .readyToSubmit:
-                Button(action: handleSubmit, label: {
-                    Text("Submit")
-                })
-                .buttonStyle(.borderedProminent)
-                .disabled(enableButton)
-            case .validating:
-                Button(action: {}, label: {
-                    Text("Validating...")
-                })
-                .buttonStyle(.bordered)
-                .disabled(true)
-            case .success:
-                Button(action: handleSave, label: {
-                    Text("Save")
-                })
-                .buttonStyle(.borderedProminent)
-            case .failed:
-                Button(role: .destructive, action: handleSubmit, label: {
-                    Text("Failed")
-                })
+            if canEdit {
+                manualEntry
             }
+        }
+        .animation(.snappy(duration: 0.25), value: phase)
+        .onDisappear { signInTask?.cancel() }
+    }
+
+    private var canEdit: Bool {
+        switch phase {
+        case .idle, .failed: true
+        default: false
         }
     }
 
-    @ViewBuilder
-    private var signInRow: some View {
-        if let deviceCode {
-            LabeledContent("Enter this code on GitHub") {
-                HStack {
-                    Text(deviceCode.userCode)
-                        .font(.system(.title3, design: .monospaced).bold())
-                        .textSelection(.enabled)
-                    Button("Open GitHub") { openURL(deviceCode.verificationURI) }
-                    Button("Cancel") { cancelSignIn() }
-                }
+    // MARK: Sign in
+
+    private var signInPrompt: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Button(action: startSignIn) {
+                Text("Sign in with GitHub")
+                    .frame(maxWidth: .infinity)
             }
-        } else {
-            LabeledContent("Sign in") {
-                Button("Sign in with GitHub", action: startSignIn)
-            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.large)
+            .keyboardShortcut(.defaultAction)
+
+            Text("Merger opens github.com in your browser and asks for a short code. It only reads your pull requests, reviews and CI status.")
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        if let signInError {
-            Text(signInError).foregroundStyle(.red)
+    }
+
+    private func progress(_ label: LocalizedStringKey) -> some View {
+        HStack(spacing: 10) {
+            ProgressView().controlSize(.small)
+            Text(label).foregroundStyle(.secondary)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+    }
+
+    private func approval(_ code: GitHubDeviceFlow.DeviceCode) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Enter this code on GitHub")
+                .font(.headline)
+
+            HStack(spacing: 6) {
+                ForEach(Array(code.userCode.enumerated()), id: \.offset) { _, character in
+                    if character == "-" {
+                        Text("–")
+                            .font(.title2)
+                            .foregroundStyle(.tertiary)
+                    } else {
+                        Text(String(character))
+                            .font(.system(size: 24, weight: .semibold, design: .monospaced))
+                            .frame(width: 32, height: 42)
+                            .background(.quaternary.opacity(0.7), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                }
+                Spacer(minLength: 8)
+                Button(didCopyCode ? "Copied" : "Copy") {
+                    copyToPasteboard(code.userCode)
+                    didCopyCode = true
+                }
+                .controlSize(.small)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Sign-in code \(code.userCode)")
+
+            HStack(spacing: 10) {
+                Button("Open GitHub") { openURL(code.verificationURI) }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction)
+                Button("Cancel", action: cancelSignIn)
+                    .keyboardShortcut(.cancelAction)
+            }
+
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Waiting for you to approve in the browser…")
+                    .foregroundStyle(.secondary)
+            }
+            .font(.callout)
         }
     }
 
     private func startSignIn() {
-        signInError = nil
         signInTask?.cancel()
+        didCopyCode = false
+        phase = .requestingCode
+
         signInTask = Task {
             do {
                 let code = try await GitHubDeviceFlow.requestCode()
-                deviceCode = code
+                copyToPasteboard(code.userCode)
+                didCopyCode = true
+                phase = .awaitingApproval(code)
                 openURL(code.verificationURI)
+
                 let result = try await GitHubDeviceFlow.pollForToken(code)
-                oauthToken = result
-                token = result.accessToken
-                deviceCode = nil
-                state = .success(token: result.accessToken)
+                phase = .saving
+                try await save(token: result.accessToken, instance: "https://github.com", oauth: result)
             } catch is CancellationError {
-                deviceCode = nil
+                phase = .idle
             } catch {
-                deviceCode = nil
-                signInError = error.localizedDescription
+                phase = .failed(error.localizedDescription)
             }
         }
     }
 
     private func cancelSignIn() {
         signInTask?.cancel()
-        deviceCode = nil
+        phase = .idle
     }
 
-    func handleSubmit() {
-        Task {
-            withAnimation {
-                self.state = .validating
-            }
+    // MARK: Manual token / Enterprise
 
-            if !token.isEmpty {
-                withAnimation {
-                    self.state = .success(token: token)
+    private var manualEntry: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Button {
+                withAnimation(.snappy(duration: 0.25)) { showsManualEntry.toggle() }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .rotationEffect(.degrees(showsManualEntry ? 90 : 0))
+                        .frame(width: 10)
+                    Text("Use an access token or GitHub Enterprise")
                 }
-            } else {
-                withAnimation {
-                    self.state = .failed
-                }
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
+            .accessibilityValue(showsManualEntry ? "Expanded" : "Collapsed")
 
-//            if let validatedToken = await NetworkManager.shared.validateToken(instance: instance, token: token) {
-//                withAnimation {
-//                    self.state = .success(token: validatedToken)
-//                }
-//            } else {
-//                withAnimation {
-//                    self.state = .failed
-//                }
-//            }
+            if showsManualEntry {
+                VStack(alignment: .leading, spacing: 12) {
+                    AccountFormField(label: "Access token") {
+                        SecureField("Access token", text: $token, prompt: Text("ghp_…"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                    }
+
+                    AccountFormField(label: "GitHub URL") {
+                        TextField("GitHub URL", text: $instance, prompt: Text("https://github.com"))
+                            .labelsHidden()
+                            .textFieldStyle(.roundedBorder)
+                            .autocorrectionDisabled()
+                    }
+
+                    Text("Create a [classic token](https://github.com/settings/tokens) with the repo, read:org and user scopes. For GitHub Enterprise Server, enter your server's URL.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Button("Add Account") {
+                        Task { await saveManualAccount() }
+                    }
+                    .disabled(token.isEmpty || instance.isEmpty)
+                }
+                .transition(.opacity)
+            }
         }
     }
 
-    func handleSave() {
+    private func saveManualAccount() async {
+        phase = .saving
+        do {
+            try await save(token: token.trimmingCharacters(in: .whitespacesAndNewlines), instance: instance, oauth: nil)
+        } catch {
+            phase = .failed(error.localizedDescription)
+        }
+    }
+
+    // MARK: Persistence
+
+    @MainActor
+    private func save(token: String, instance: String, oauth: GitHubOAuthToken?) async throws {
         guard accountSlotStore.canAddAccount(currentCount: accounts.count) else {
-            noticeState.addNotice(
-                notice: NoticeMessage(
-                    label: "You have reached the free account limit. Buy another account slot to add more accounts.",
-                    type: .error
+            throw AccountSetupError.limitReached
+        }
+        try await database.write { db in
+            try Account.insert(
+                Account(
+                    token: token,
+                    instance: instance,
+                    provider: .GitHub,
+                    refreshToken: oauth?.refreshToken,
+                    tokenExpiresAt: oauth?.accessTokenExpiresAt,
+                    refreshTokenExpiresAt: oauth?.refreshTokenExpiresAt
                 )
             )
-            return
+            .execute(db)
         }
-
-        addAccount(token: token, instance: instance, oauth: oauthToken)
-        dismiss()
+        onComplete()
     }
+}
 
-    func addAccount(token: String, instance: String, oauth: GitHubOAuthToken?) {
-        Task {
-            do {
-                try await database.write { db in
-                    try Account.insert(
-                        Account(
-                            token: token,
-                            instance: instance,
-                            provider: .GitHub,
-                            refreshToken: oauth?.refreshToken,
-                            tokenExpiresAt: oauth?.accessTokenExpiresAt,
-                            refreshTokenExpiresAt: oauth?.refreshTokenExpiresAt
-                        )
-                    )
-                    .execute(db)
-                }
-            } catch {
-                print("[Add GitHub Account] Failed to add account: \(error.localizedDescription)")
-                noticeState.addNotice(
-                    notice: NoticeMessage(
-                        label: "[Add GitHub Account] \(error.localizedDescription)",
-                        type: .error
-                    )
-                )
-            }
+enum AccountSetupError: LocalizedError {
+    case limitReached
+
+    var errorDescription: String? {
+        switch self {
+        case .limitReached:
+            "You have reached the free account limit. Unlock another account slot in Settings to add more."
         }
     }
 }
 
 #Preview {
-    Form {
-        GitHubAccountView()
-    }
-    .scenePadding()
-    .formStyle(.grouped)
-    .textFieldStyle(RoundedBorderTextFieldStyle())
+    GitHubAccountView()
+        .padding(24)
+        .frame(width: 440)
+        .previewEnvironment()
 }

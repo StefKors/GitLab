@@ -12,75 +12,69 @@ struct AddAccountView: View {
     @FetchAll(Account.order(by: { $0.createdAt.desc() })) private var accounts: [Account]
     @EnvironmentObject private var accountSlotStore: AccountSlotStore
     @EnvironmentObject private var noticeState: NoticeState
-    @State private var selectedView: GitProvider = .GitHub
+    @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack {
+        VStack(alignment: .leading, spacing: 20) {
             if accountSlotStore.canAddAccount(currentCount: accounts.count) {
-                Picker(selection: $selectedView, content: {
-                    Text("GitHub").tag(GitProvider.GitHub)
-                    Text("GitLab").tag(GitProvider.GitLab)
-                }, label: {
-                    EmptyView()
-                })
-                .pickerStyle(.segmented)
+                Text("Add account")
+                    .font(.title2.weight(.semibold))
 
-                Form {
-                    if selectedView == .GitHub {
-                        GitHubAccountView()
-                    } else {
-                        GitLabAccountView()
-                    }
-                }
-                .scrollDisabled(true)
-                .formStyle(.grouped)
-                .textFieldStyle(RoundedBorderTextFieldStyle())
+                AccountSetupView(onComplete: { dismiss() })
             } else {
-                Form {
-                    Section {
-                        Text("You are using \(accounts.count) of \(accountSlotStore.maxAllowedAccounts) accounts.")
+                limitReached
+            }
 
-                        if let nextProduct = accountSlotStore.nextAccountSlotProduct {
-                            Text("Buy one more permanent account slot for \(nextProduct.displayPrice) to unlock up to \(nextProduct.totalAccountCount) accounts.")
-                                .foregroundStyle(.secondary)
-#if os(macOS)
-                            Button("Buy Next Account Slot") {
-                                Task {
-                                    await purchaseNextSlot()
-                                }
-                            }
-                            .buttonStyle(.borderedProminent)
-
-                            Button("Restore Purchases") {
-                                Task {
-                                    await restorePurchases()
-                                }
-                            }
-                            .buttonStyle(.bordered)
-#else
-                            Text("Extra account slots can be purchased on macOS and will unlock here automatically after restore.")
-                                .foregroundStyle(.secondary)
-#endif
-                        } else if accountSlotStore.nextRequiredProductID != nil {
-                            Text("Loading account slot purchase options...")
-                                .foregroundStyle(.secondary)
-                        } else {
-                            Text("You have reached the maximum supported account limit.")
-                                .foregroundStyle(.secondary)
-                        }
-                    } header: {
-                        Text("Account Limit")
-                    }
-                }
-                .formStyle(.grouped)
+            HStack {
+                Spacer()
+                Button("Cancel") { dismiss() }
+                    .keyboardShortcut(.cancelAction)
             }
         }
 #if os(macOS)
-        .scenePadding()
+        .padding(24)
+        .frame(width: 440)
 #else
+        .padding()
         .presentationDragIndicator(.hidden)
         .presentationDetents([.medium])
 #endif
+    }
+
+    @ViewBuilder
+    private var limitReached: some View {
+        Text("Account limit reached")
+            .font(.title2.weight(.semibold))
+
+        Text("You are using \(accounts.count) of \(accountSlotStore.maxAllowedAccounts) accounts.")
+            .foregroundStyle(.secondary)
+
+        if let nextProduct = accountSlotStore.nextAccountSlotProduct {
+            Text("Unlock one more permanent account slot for \(nextProduct.displayPrice) to use up to \(nextProduct.totalAccountCount) accounts.")
+#if os(macOS)
+            HStack {
+                Button("Unlock Account Slot") {
+                    Task { await purchaseNextSlot() }
+                }
+                .buttonStyle(.borderedProminent)
+
+                Button("Restore Purchases") {
+                    Task { await restorePurchases() }
+                }
+            }
+#else
+            Text("Extra account slots can be purchased on macOS and will unlock here automatically after restore.")
+                .foregroundStyle(.secondary)
+#endif
+        } else if accountSlotStore.nextRequiredProductID != nil {
+            HStack(spacing: 8) {
+                ProgressView().controlSize(.small)
+                Text("Loading purchase options…").foregroundStyle(.secondary)
+            }
+        } else {
+            Text("You have reached the maximum supported account limit.")
+                .foregroundStyle(.secondary)
+        }
     }
 
     @MainActor
@@ -128,6 +122,7 @@ struct AddAccountView: View {
 
 #Preview("MacOS") {
     AddAccountView()
+        .previewEnvironment()
 }
 
 #Preview("iOS") {

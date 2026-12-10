@@ -106,6 +106,20 @@ struct GitLabApp: App {
         .menuBarExtraStyle(.window)
         .windowResizability(.contentSize)
 
+        Window("Welcome to Merger", id: OnboardingWindow.id) {
+            OnboardingView()
+                .environmentObject(noticeState)
+                .environmentObject(networkState)
+                .environmentObject(settingsState)
+                .environmentObject(accountSlotStore)
+                .containerBackground(.thinMaterial, for: .window)
+                .toolbarBackgroundVisibility(.hidden, for: .windowToolbar)
+        }
+        .windowStyle(.hiddenTitleBar)
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
+
         Settings {
             SettingsView()
                 .environmentObject(noticeState)
@@ -280,12 +294,25 @@ private struct MenuBarRootView: View {
 }
 
 private struct MenuBarLabelView: View {
+    @Dependency(\.defaultDatabase) private var database
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.isPreview) private var isPreview
+    @AppStorage(OnboardingWindow.completedKey) private var onboardingCompleted = false
+
     var body: some View {
         SwiftUI.Label {
             Text("GitLab Desktop")
         } icon: {
             Image(.merge)
                 .symbolVariant(.fill)
+        }
+        .task {
+            // The label is the only view that exists from launch, so first-run onboarding starts here.
+            guard !onboardingCompleted, !isPreview else { return }
+            let accountCount = (try? await database.read { try Account.all.fetchCount($0) }) ?? 1
+            guard accountCount == 0 else { return }
+            openWindow(id: OnboardingWindow.id)
+            NSApp.activate()
         }
     }
 }

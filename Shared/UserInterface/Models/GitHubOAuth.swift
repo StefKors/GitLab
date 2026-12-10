@@ -259,18 +259,35 @@ actor GitHubTokenRefresher {
             return account
         }
 
-        if let task = inFlight[id] {
+        while true {
+            // Join a refresh that is already running instead of consuming the single-use refresh token twice.
+            // The in-flight entry is registered before any suspension point, so concurrent callers always see it.
+            if let task = inFlight[id] {
+                let result = try await task.value
+                if let rejectedToken, result.token == rejectedToken { continue }
+                return result
+            }
+
+            let task = Task { () -> Account in
+                do {
+                    let result = try await self.resolve(account, id: id, rejectedToken: rejectedToken)
+                    self.inFlight[id] = nil
+                    return result
+                } catch {
+                    self.inFlight[id] = nil
+                    throw error
+                }
+            }
+            inFlight[id] = task
             return try await task.value
         }
+    }
 
+    private func resolve(_ account: Account, id: Int64, rejectedToken: String?) async throws -> Account {
         let latest = await latestAccount(for: id, fallback: account)
         let needsRefresh = rejectedToken.map { $0 == latest.token } ?? isExpiring(latest)
         guard needsRefresh else { return latest }
-
-        let task = Task { try await refresh(latest) }
-        inFlight[id] = task
-        defer { inFlight[id] = nil }
-        return try await task.value
+        return try await refresh(latest)
     }
 
     private func isExpiring(_ account: Account) -> Bool {

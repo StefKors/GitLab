@@ -9,23 +9,29 @@ import SwiftUI
 
 struct AccountRow: View {
     let account: Account
-    var body: some View {
-        VStack(alignment: .leading) {
-            HStack {
-                if let url = URL(string: account.instance), let host = url.host() {
-                    Text(host)
-                } else {
-                    Text(account.instance)
-                }
 
-                Text(account.createdAt, style: .relative)
-                    .foregroundStyle(.secondary)
-                    .font(.caption)
+    private var host: String {
+        if let url = URL(string: account.instance), let host = url.host() {
+            // The API host is an implementation detail; show the product host
+            return host == "api.github.com" ? "github.com" : host
+        }
+        return account.instance
+    }
+
+    private var authMethod: LocalizedStringKey {
+        account.refreshToken != nil ? "Signed in with \(account.provider.rawValue)" : "Access token"
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(host)
+            HStack(spacing: 4) {
+                Text(authMethod)
+                Text("·")
+                Text("Added \(account.createdAt.formatted(.relative(presentation: .named, unitsStyle: .wide)))")
             }
-            Text(String(repeating: "⏺", count: 18))
-                .lineLimit(1)
-                .truncationMode(.middle)
-                .foregroundStyle(.secondary)
+            .font(.callout)
+            .foregroundStyle(.secondary)
         }
     }
 }

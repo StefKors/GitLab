@@ -38,15 +38,8 @@ struct AccountSettingsView: View {
 
             Form {
                 Section {
-                    HStack {
-                        Text("Current usage")
-                        Spacer()
-                        Text("\(accounts.count) of \(accountSlotStore.maxAllowedAccounts)")
-                            .foregroundStyle(.secondary)
-                    }
-
                     if accounts.isEmpty {
-                        AccountListEmptyView()
+                        AccountListEmptyView(onAdd: { showCreateSheet.toggle() })
                     } else {
                         List {
                             ForEach(accounts) { account in
@@ -71,7 +64,9 @@ struct AccountSettingsView: View {
                         }
                         .padding(.vertical, 4)
                     }
-                    if accounts.count < accountSlotStore.maxAllowedAccounts {
+                    if accounts.isEmpty {
+                        EmptyView()
+                    } else if accounts.count < accountSlotStore.maxAllowedAccounts {
                         HStack {
                             Button("Add Account", action: { showCreateSheet.toggle() })
                                 .buttonStyle(.borderedProminent)
@@ -134,7 +129,7 @@ struct AccountSettingsView: View {
                         }
                     }
                 } header: {
-                    Text("Tokens")
+                    Text("Accounts")
                         .foregroundStyle(.secondary)
                 }
                 .sheet(isPresented: $showCreateSheet, content: {

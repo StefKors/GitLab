@@ -116,6 +116,28 @@ private struct LaunchpadSectionView: View, Equatable {
     }
 }
 
+private struct NoAccountsEmptyState: View {
+#if os(macOS)
+    @Environment(\.openWindow) private var openWindow
+#endif
+
+    var body: some View {
+        EmptyStateView(
+            systemImage: "person.crop.circle.badge.plus",
+            title: "Connect your first account",
+            message: "Sign in to GitHub or GitLab to see your pull requests here."
+        ) {
+#if os(macOS)
+            Button("Get Started") {
+                openWindow(id: OnboardingWindow.id)
+                NSApp.activate()
+            }
+            .buttonStyle(.borderedProminent)
+#endif
+        }
+    }
+}
+
 private struct MergeRequestListContainer: View, Equatable {
     let rowModels: [MergeRequestRowModel]
     let hasAccounts: Bool
@@ -133,10 +155,13 @@ private struct MergeRequestListContainer: View, Equatable {
 
     var body: some View {
         if !hasAccounts {
-            BaseTextView(message: "Setup your accounts in the settings")
+            NoAccountsEmptyState()
         } else if rowModels.isEmpty {
-            BaseTextView(message: "All done 🥳")
-                .foregroundStyle(.secondary)
+            EmptyStateView(
+                systemImage: "checkmark",
+                title: "All caught up",
+                message: "Nothing is waiting on you right now."
+            )
         } else {
             let listContent = PlainMergeRequestList(rowModels: rowModels)
                 .padding(6)
