@@ -440,6 +440,35 @@ final class GitHubOAuthTests: XCTestCase {
         XCTAssertEqual(sleeps.withLock { $0 }, [.seconds(5), .seconds(5), .seconds(10)])
     }
 
+    func testPollingSurvivesTransientOutage() async throws {
+        let code = GitHubDeviceFlow.DeviceCode(
+            deviceCode: "dev", userCode: "x", verificationURI: URL(string: "https://github.com/login/device")!,
+            expiresIn: 900, interval: 1
+        )
+        let calls = Mutex(0)
+        let token = try await GitHubDeviceFlow.pollForToken(
+            code,
+            transport: { _ in
+                switch calls.withLock({ n -> Int in n += 1; return n }) {
+                case 1: throw GitHubOAuthError.unavailable(statusCode: 503)
+                case 2: return Data("no healthy upstream".utf8)
+                default: return Data(#"{"access_token":"gho_ok"}"#.utf8)
+                }
+            },
+            sleep: { _ in }
+        )
+        XCTAssertEqual(token.accessToken, "gho_ok")
+    }
+
+    func testRequestCodeReportsOutageReadably() async {
+        do {
+            _ = try await GitHubDeviceFlow.requestCode(transport: { _ in throw GitHubOAuthError.unavailable(statusCode: 503) })
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertTrue(error.localizedDescription.contains("temporarily unavailable"))
+        }
+    }
+
     func testPollingMapsDeniedAndExpired() async {
         let code = GitHubDeviceFlow.DeviceCode(
             deviceCode: "dev", userCode: "x", verificationURI: URL(string: "https://github.com/login/device")!,

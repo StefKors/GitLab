@@ -55,6 +55,8 @@ enum GitHubOAuthError: LocalizedError, Equatable {
     case expired
     case denied
     case reauthenticationRequired
+    /// GitHub answered with a 5xx (outage, "no healthy upstream", ...). Safe to retry.
+    case unavailable(statusCode: Int)
     case server(String)
 
     var errorDescription: String? {
@@ -65,6 +67,8 @@ enum GitHubOAuthError: LocalizedError, Equatable {
             return "Sign-in was cancelled on GitHub."
         case .reauthenticationRequired:
             return "Your GitHub session expired. Remove the account and sign in again."
+        case .unavailable(let statusCode):
+            return "GitHub is temporarily unavailable (HTTP \(statusCode)). Try again in a few minutes."
         case .server(let message):
             return "GitHub sign-in failed: \(message)"
         }
@@ -87,7 +91,10 @@ enum GitHubOAuth {
     static let deviceCodeEndpoint = URL(string: "https://github.com/login/device/code")!
 
     static let urlSessionTransport: GitHubOAuthTransport = { request in
-        let (data, _) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await URLSession.shared.data(for: request)
+        if let status = (response as? HTTPURLResponse)?.statusCode, status >= 500 {
+            throw GitHubOAuthError.unavailable(statusCode: status)
+        }
         return data
     }
 
@@ -153,12 +160,19 @@ enum GitHubDeviceFlow {
 
         while now() < deadline {
             try await sleep(.seconds(interval))
-            let data = try await GitHubOAuth.postForm(GitHubOAuth.tokenEndpoint, [
-                "client_id": GitHubOAuth.clientID,
-                "device_code": code.deviceCode,
-                "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
-            ], transport: transport)
-            let response = try JSONDecoder().decode(GitHubTokenResponse.self, from: data)
+            let data: Data
+            do {
+                data = try await GitHubOAuth.postForm(GitHubOAuth.tokenEndpoint, [
+                    "client_id": GitHubOAuth.clientID,
+                    "device_code": code.deviceCode,
+                    "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
+                ], transport: transport)
+            } catch GitHubOAuthError.unavailable {
+                continue // transient outage: keep polling until the code expires
+            }
+            guard let response = try? JSONDecoder().decode(GitHubTokenResponse.self, from: data) else {
+                continue // non-JSON body (proxy error page): treat as transient
+            }
 
             if let token = response.token(now: now()) {
                 return token
