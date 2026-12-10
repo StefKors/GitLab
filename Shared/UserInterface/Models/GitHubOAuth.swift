@@ -9,8 +9,8 @@ import SQLiteData
 
 // MARK: - Token
 
-/// The result of a successful GitHub OAuth sign-in or refresh.
-struct GitHubOAuthToken: Equatable, Sendable {
+/// The result of a successful OAuth sign-in or refresh (GitHub or GitLab).
+struct OAuthToken: Equatable, Sendable {
     let accessToken: String
     /// `nil` when the OAuth app issues non-expiring tokens (or on GitHub Enterprise Server without expiring token support).
     let refreshToken: String?
@@ -19,7 +19,7 @@ struct GitHubOAuthToken: Equatable, Sendable {
 }
 
 /// Wire format of `POST https://github.com/login/oauth/access_token`.
-private struct GitHubTokenResponse: Decodable {
+struct OAuthTokenResponse: Decodable {
     let accessToken: String?
     let refreshToken: String?
     let expiresIn: Int?
@@ -38,9 +38,9 @@ private struct GitHubTokenResponse: Decodable {
         case interval
     }
 
-    func token(now: Date) -> GitHubOAuthToken? {
+    func token(now: Date) -> OAuthToken? {
         guard let accessToken, !accessToken.isEmpty else { return nil }
-        return GitHubOAuthToken(
+        return OAuthToken(
             accessToken: accessToken,
             refreshToken: refreshToken,
             accessTokenExpiresAt: expiresIn.map { now.addingTimeInterval(TimeInterval($0)) },
@@ -51,11 +51,11 @@ private struct GitHubTokenResponse: Decodable {
 
 // MARK: - Errors
 
-enum GitHubOAuthError: LocalizedError, Equatable {
+enum OAuthError: LocalizedError, Equatable {
     case expired
     case denied
     case reauthenticationRequired
-    /// GitHub answered with a 5xx (outage, "no healthy upstream", ...). Safe to retry.
+    /// The provider answered with a 5xx (outage, "no healthy upstream", ...). Safe to retry.
     case unavailable(statusCode: Int)
     case server(String)
 
@@ -66,11 +66,11 @@ enum GitHubOAuthError: LocalizedError, Equatable {
         case .denied:
             return "Sign-in was cancelled on GitHub."
         case .reauthenticationRequired:
-            return "Your GitHub session expired. Remove the account and sign in again."
+            return "Your session expired. Remove the account and sign in again."
         case .unavailable(let statusCode):
-            return "GitHub is temporarily unavailable (HTTP \(statusCode)). Try again in a few minutes."
+            return "The server is temporarily unavailable (HTTP \(statusCode)). Try again in a few minutes."
         case .server(let message):
-            return "GitHub sign-in failed: \(message)"
+            return "Sign-in failed: \(message)"
         }
     }
 }
@@ -78,7 +78,7 @@ enum GitHubOAuthError: LocalizedError, Equatable {
 // MARK: - Transport
 
 /// Sends a request and returns the response body. Injectable so the OAuth logic is testable without the network.
-typealias GitHubOAuthTransport = @Sendable (URLRequest) async throws -> Data
+typealias OAuthTransport = @Sendable (URLRequest) async throws -> Data
 
 enum GitHubOAuth {
     /// Public client ID of the Merger OAuth app (client IDs are not secret).
@@ -90,18 +90,18 @@ enum GitHubOAuth {
     static let tokenEndpoint = URL(string: "https://github.com/login/oauth/access_token")!
     static let deviceCodeEndpoint = URL(string: "https://github.com/login/device/code")!
 
-    static let urlSessionTransport: GitHubOAuthTransport = { request in
+    static let urlSessionTransport: OAuthTransport = { request in
         let (data, response) = try await URLSession.shared.data(for: request)
         if let status = (response as? HTTPURLResponse)?.statusCode, status >= 500 {
-            throw GitHubOAuthError.unavailable(statusCode: status)
+            throw OAuthError.unavailable(statusCode: status)
         }
         return data
     }
 
-    fileprivate static func postForm(
+    static func postForm(
         _ url: URL,
         _ form: [String: String],
-        transport: GitHubOAuthTransport
+        transport: OAuthTransport
     ) async throws -> Data {
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
@@ -135,7 +135,7 @@ enum GitHubDeviceFlow {
         }
     }
 
-    static func requestCode(transport: GitHubOAuthTransport = GitHubOAuth.urlSessionTransport) async throws -> DeviceCode {
+    static func requestCode(transport: OAuthTransport = GitHubOAuth.urlSessionTransport) async throws -> DeviceCode {
         let data = try await GitHubOAuth.postForm(
             GitHubOAuth.deviceCodeEndpoint,
             ["client_id": GitHubOAuth.clientID, "scope": GitHubOAuth.scope],
@@ -144,17 +144,17 @@ enum GitHubDeviceFlow {
         do {
             return try JSONDecoder().decode(DeviceCode.self, from: data)
         } catch {
-            throw GitHubOAuthError.server(serverMessage(in: data) ?? "unexpected response")
+            throw OAuthError.server(serverMessage(in: data) ?? "unexpected response")
         }
     }
 
     /// Polls until the user authorizes, denies, or the code expires. Respects task cancellation.
     static func pollForToken(
         _ code: DeviceCode,
-        transport: GitHubOAuthTransport = GitHubOAuth.urlSessionTransport,
+        transport: OAuthTransport = GitHubOAuth.urlSessionTransport,
         sleep: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) },
         now: @Sendable () -> Date = { Date.now }
-    ) async throws -> GitHubOAuthToken {
+    ) async throws -> OAuthToken {
         var interval = max(code.interval, 1)
         let deadline = now().addingTimeInterval(TimeInterval(code.expiresIn))
 
@@ -167,10 +167,10 @@ enum GitHubDeviceFlow {
                     "device_code": code.deviceCode,
                     "grant_type": "urn:ietf:params:oauth:grant-type:device_code"
                 ], transport: transport)
-            } catch GitHubOAuthError.unavailable {
+            } catch OAuthError.unavailable {
                 continue // transient outage: keep polling until the code expires
             }
-            guard let response = try? JSONDecoder().decode(GitHubTokenResponse.self, from: data) else {
+            guard let response = try? JSONDecoder().decode(OAuthTokenResponse.self, from: data) else {
                 continue // non-JSON body (proxy error page): treat as transient
             }
 
@@ -183,18 +183,18 @@ enum GitHubDeviceFlow {
             case "slow_down":
                 interval = response.interval ?? interval + 5
             case "expired_token":
-                throw GitHubOAuthError.expired
+                throw OAuthError.expired
             case "access_denied":
-                throw GitHubOAuthError.denied
+                throw OAuthError.denied
             default:
-                throw GitHubOAuthError.server(response.errorDescription ?? response.error ?? "unknown error")
+                throw OAuthError.server(response.errorDescription ?? response.error ?? "unknown error")
             }
         }
-        throw GitHubOAuthError.expired
+        throw OAuthError.expired
     }
 
     private static func serverMessage(in data: Data) -> String? {
-        (try? JSONDecoder().decode(GitHubTokenResponse.self, from: data)).flatMap { $0.errorDescription ?? $0.error }
+        (try? JSONDecoder().decode(OAuthTokenResponse.self, from: data)).flatMap { $0.errorDescription ?? $0.error }
     }
 }
 
@@ -205,7 +205,7 @@ enum GitHubDeviceFlow {
 /// Refresh tokens are single use: refreshing invalidates the previous pair. This actor therefore
 /// serializes refreshes per account, always starts from the latest persisted tokens, and keeps a
 /// rotated pair in memory if persisting it fails so the session is not lost.
-actor GitHubTokenRefresher {
+actor OAuthTokenRefresher {
     struct Store: Sendable {
         var load: @Sendable (Int64) async throws -> Account?
         var save: @Sendable (Account) async throws -> Void
@@ -225,14 +225,14 @@ actor GitHubTokenRefresher {
         )
     }
 
-    static let shared = GitHubTokenRefresher(store: .database)
+    static let shared = OAuthTokenRefresher(store: .database)
 
     private static let logger = Logger(subsystem: "com.stefkors.gitlab", category: "GitHubOAuth")
 
     /// Refresh this long before the access token actually expires.
     private let leeway: TimeInterval
     private let store: Store
-    private let transport: GitHubOAuthTransport
+    private let transport: OAuthTransport
     private let now: @Sendable () -> Date
 
     private var inFlight: [Int64: Task<Account, Error>] = [:]
@@ -241,7 +241,7 @@ actor GitHubTokenRefresher {
 
     init(
         store: Store,
-        transport: @escaping GitHubOAuthTransport = GitHubOAuth.urlSessionTransport,
+        transport: @escaping OAuthTransport = GitHubOAuth.urlSessionTransport,
         leeway: TimeInterval = 5 * 60,
         now: @escaping @Sendable () -> Date = { Date.now }
     ) {
@@ -255,7 +255,7 @@ actor GitHubTokenRefresher {
     /// - Parameter rejectedToken: pass the token the API just answered 401 for to force a refresh
     ///   (unless another caller already rotated it).
     func validAccount(_ account: Account, rejectedToken: String? = nil) async throws -> Account {
-        guard account.provider == .GitHub, let id = account.id, account.refreshToken != nil else {
+        guard let id = account.id, account.refreshToken != nil else {
             return account
         }
 
@@ -290,6 +290,24 @@ actor GitHubTokenRefresher {
         return try await refresh(latest)
     }
 
+    private func refreshEndpoint(for account: Account) -> URL {
+        switch account.provider {
+        case .GitHub: GitHubOAuth.tokenEndpoint
+        case .GitLab: GitLabOAuth.tokenEndpoint(for: account.instance)
+        }
+    }
+
+    private func refreshForm(for account: Account, refreshToken: String) -> [String: String] {
+        switch account.provider {
+        case .GitHub:
+            ["client_id": GitHubOAuth.clientID, "grant_type": "refresh_token", "refresh_token": refreshToken]
+        case .GitLab:
+            // GitLab requires the redirect_uri of the original authorization request
+            ["client_id": GitLabOAuth.clientID, "grant_type": "refresh_token", "refresh_token": refreshToken,
+             "redirect_uri": GitLabOAuth.redirectURI]
+        }
+    }
+
     private func isExpiring(_ account: Account) -> Bool {
         guard let expiresAt = account.tokenExpiresAt else { return false }
         return expiresAt.timeIntervalSince(now()) <= leeway
@@ -301,7 +319,7 @@ actor GitHubTokenRefresher {
                 try await store.save(pending)
                 unsaved[id] = nil
             } catch {
-                Self.logger.error("Retrying save of rotated GitHub tokens failed: \(error.localizedDescription, privacy: .public)")
+                Self.logger.error("Retrying save of rotated OAuth tokens failed: \(error.localizedDescription, privacy: .public)")
             }
             return pending
         }
@@ -311,23 +329,19 @@ actor GitHubTokenRefresher {
     private func refresh(_ account: Account) async throws -> Account {
         guard let refreshToken = account.refreshToken else { return account }
         if let expiry = account.refreshTokenExpiresAt, expiry <= now() {
-            throw GitHubOAuthError.reauthenticationRequired
+            throw OAuthError.reauthenticationRequired
         }
 
-        // Tokens issued by the device flow refresh without a client secret.
-        let data = try await GitHubOAuth.postForm(GitHubOAuth.tokenEndpoint, [
-            "client_id": GitHubOAuth.clientID,
-            "grant_type": "refresh_token",
-            "refresh_token": refreshToken
-        ], transport: transport)
+        // Neither GitHub device-flow tokens nor GitLab PKCE tokens need a client secret to refresh.
+        let data = try await GitHubOAuth.postForm(refreshEndpoint(for: account), refreshForm(for: account, refreshToken: refreshToken), transport: transport)
 
-        let response = try JSONDecoder().decode(GitHubTokenResponse.self, from: data)
+        let response = try JSONDecoder().decode(OAuthTokenResponse.self, from: data)
         guard let token = response.token(now: now()) else {
             switch response.error {
-            case "bad_refresh_token":
-                throw GitHubOAuthError.reauthenticationRequired
+            case "bad_refresh_token", "invalid_grant":
+                throw OAuthError.reauthenticationRequired
             default:
-                throw GitHubOAuthError.server(response.errorDescription ?? response.error ?? "unknown error")
+                throw OAuthError.server(response.errorDescription ?? response.error ?? "unknown error")
             }
         }
 
@@ -341,7 +355,7 @@ actor GitHubTokenRefresher {
             try await store.save(updated)
         } catch {
             // The old refresh token is already invalid; keep the new pair so the next call can retry saving.
-            Self.logger.error("Failed to persist refreshed GitHub tokens: \(error.localizedDescription, privacy: .public)")
+            Self.logger.error("Failed to persist refreshed OAuth tokens: \(error.localizedDescription, privacy: .public)")
             if let id = updated.id { unsaved[id] = updated }
         }
         return updated

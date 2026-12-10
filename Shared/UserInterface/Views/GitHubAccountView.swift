@@ -233,7 +233,7 @@ struct GitHubAccountView: View {
     // MARK: Persistence
 
     @MainActor
-    private func save(token: String, instance: String, oauth: GitHubOAuthToken?) async throws {
+    private func save(token: String, instance: String, oauth: OAuthToken?) async throws {
         guard accountSlotStore.canAddAccount(currentCount: accounts.count) else {
             throw AccountSetupError.limitReached
         }

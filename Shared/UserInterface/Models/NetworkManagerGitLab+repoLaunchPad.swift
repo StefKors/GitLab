@@ -28,6 +28,8 @@ extension NetworkManagerGitLab {
     }
 
     func getProjectImage(with account: Account, _ project: GitLab.TargetProject) async -> Data? {
+        // Image lookups are best effort: refresh the token if needed, but don't retry on failure
+        let account = (try? await OAuthTokenRefresher.shared.validAccount(account)) ?? account
         let id = project.id.components(separatedBy: "/").last ?? ""
         let branch = project.repository?.rootRef ?? "main"
 
@@ -39,9 +41,7 @@ extension NetworkManagerGitLab {
             url: url,
             method: .get,
             query: [("ref", branch)],
-            headers: [
-                "Private-Token": account.token
-            ]
+            headers: Self.authHeaders(token: account.token)
         )
         // uses custom delegate to handle correctly encoding url path
         let launchPadClient: APIClient

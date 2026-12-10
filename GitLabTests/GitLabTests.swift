@@ -387,9 +387,9 @@ final class GitHubOAuthTests: XCTestCase {
         saved: Mutex<[Account]> = Mutex([]),
         saveFails: Bool = false,
         response: String = #"{"access_token":"access-2","refresh_token":"refresh-2","expires_in":28800,"refresh_token_expires_in":15897600}"#
-    ) -> GitHubTokenRefresher {
+    ) -> OAuthTokenRefresher {
         let date = referenceDate
-        return GitHubTokenRefresher(
+        return OAuthTokenRefresher(
             store: .init(
                 load: { _ in persisted },
                 save: { account in
@@ -450,7 +450,7 @@ final class GitHubOAuthTests: XCTestCase {
             code,
             transport: { _ in
                 switch calls.withLock({ n -> Int in n += 1; return n }) {
-                case 1: throw GitHubOAuthError.unavailable(statusCode: 503)
+                case 1: throw OAuthError.unavailable(statusCode: 503)
                 case 2: return Data("no healthy upstream".utf8)
                 default: return Data(#"{"access_token":"gho_ok"}"#.utf8)
                 }
@@ -462,7 +462,7 @@ final class GitHubOAuthTests: XCTestCase {
 
     func testRequestCodeReportsOutageReadably() async {
         do {
-            _ = try await GitHubDeviceFlow.requestCode(transport: { _ in throw GitHubOAuthError.unavailable(statusCode: 503) })
+            _ = try await GitHubDeviceFlow.requestCode(transport: { _ in throw OAuthError.unavailable(statusCode: 503) })
             XCTFail("expected failure")
         } catch {
             XCTAssertTrue(error.localizedDescription.contains("temporarily unavailable"))
@@ -474,7 +474,7 @@ final class GitHubOAuthTests: XCTestCase {
             deviceCode: "dev", userCode: "x", verificationURI: URL(string: "https://github.com/login/device")!,
             expiresIn: 900, interval: 1
         )
-        for (error, expected) in [("access_denied", GitHubOAuthError.denied), ("expired_token", .expired)] {
+        for (error, expected) in [("access_denied", OAuthError.denied), ("expired_token", .expired)] {
             do {
                 _ = try await GitHubDeviceFlow.pollForToken(
                     code,
@@ -483,7 +483,7 @@ final class GitHubOAuthTests: XCTestCase {
                 )
                 XCTFail("expected \(expected)")
             } catch {
-                XCTAssertEqual(error as? GitHubOAuthError, expected)
+                XCTAssertEqual(error as? OAuthError, expected)
             }
         }
     }
@@ -567,7 +567,7 @@ final class GitHubOAuthTests: XCTestCase {
             _ = try await refresher.validAccount(account)
             XCTFail("expected failure")
         } catch {
-            XCTAssertEqual(error as? GitHubOAuthError, .reauthenticationRequired)
+            XCTAssertEqual(error as? OAuthError, .reauthenticationRequired)
         }
     }
 
@@ -579,7 +579,7 @@ final class GitHubOAuthTests: XCTestCase {
             _ = try await refresher.validAccount(account)
             XCTFail("expected failure")
         } catch {
-            XCTAssertEqual(error as? GitHubOAuthError, .reauthenticationRequired)
+            XCTAssertEqual(error as? OAuthError, .reauthenticationRequired)
         }
         let calls = await recorder.requests.count
         XCTAssertEqual(calls, 0)
@@ -597,5 +597,99 @@ final class GitHubOAuthTests: XCTestCase {
         XCTAssertEqual(second.token, "access-2")
         let calls = await recorder.requests.count
         XCTAssertEqual(calls, 1, "must not reuse the already-consumed refresh token")
+    }
+}
+
+// MARK: - GitLab OAuth
+
+final class GitLabOAuthTests: XCTestCase {
+    func testCodeChallengeMatchesRFC7636Example() {
+        let session = GitLabOAuth.Session(state: "s", codeVerifier: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk")
+        XCTAssertEqual(session.codeChallenge, "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM")
+    }
+
+    func testAuthorizationURLCarriesPKCEParameters() {
+        let session = GitLabOAuth.Session()
+        let items = URLComponents(url: session.authorizationURL, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        let values = Dictionary(uniqueKeysWithValues: items.map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(values["client_id"], GitLabOAuth.clientID)
+        XCTAssertEqual(values["redirect_uri"], "mergerequests://oauth/callback")
+        XCTAssertEqual(values["response_type"], "code")
+        XCTAssertEqual(values["code_challenge_method"], "S256")
+        XCTAssertEqual(values["code_challenge"], session.codeChallenge)
+        XCTAssertEqual(values["state"], session.state)
+        XCTAssertNil(values["client_secret"])
+        XCTAssertGreaterThanOrEqual(session.codeVerifier.count, 43)
+    }
+
+    func testCallbackParsing() throws {
+        let session = GitLabOAuth.Session(state: "abc", codeVerifier: "v")
+        XCTAssertEqual(try session.authorizationCode(from: URL(string: "mergerequests://oauth/callback?code=123&state=abc")!), "123")
+
+        XCTAssertThrowsError(try session.authorizationCode(from: URL(string: "mergerequests://oauth/callback?code=123&state=evil")!))
+        XCTAssertThrowsError(try session.authorizationCode(from: URL(string: "mergerequests://oauth/callback?state=abc")!))
+        XCTAssertThrowsError(try session.authorizationCode(from: URL(string: "mergerequests://oauth/callback?error=access_denied&state=abc")!)) {
+            XCTAssertEqual($0 as? OAuthError, .denied)
+        }
+    }
+
+    func testTokenExchange() async throws {
+        let session = GitLabOAuth.Session(state: "s", codeVerifier: "verifier")
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let token = try await GitLabOAuth.exchange(
+            code: "the-code",
+            session: session,
+            transport: { request in
+                XCTAssertEqual(request.url?.absoluteString, "https://gitlab.com/oauth/token")
+                let form = formBody(request)
+                XCTAssertEqual(form["grant_type"], "authorization_code")
+                XCTAssertEqual(form["code"], "the-code")
+                XCTAssertEqual(form["code_verifier"], "verifier")
+                XCTAssertNil(form["client_secret"])
+                return Data(#"{"access_token":"at","refresh_token":"rt","expires_in":7200,"created_at":1}"#.utf8)
+            },
+            now: { date }
+        )
+        XCTAssertEqual(token.accessToken, "at")
+        XCTAssertEqual(token.refreshToken, "rt")
+        XCTAssertEqual(token.accessTokenExpiresAt, date.addingTimeInterval(7200))
+    }
+
+    func testOnlyGitLabDotComSupportsOAuth() {
+        XCTAssertTrue(GitLabOAuth.supportsOAuth(instance: "https://gitlab.com"))
+        XCTAssertTrue(GitLabOAuth.supportsOAuth(instance: "https://www.gitlab.com"))
+        XCTAssertFalse(GitLabOAuth.supportsOAuth(instance: "https://gitlab.example.com"))
+    }
+
+    func testGitLabRefreshSendsRedirectURIWithoutSecret() async throws {
+        let recorder = CallRecorder()
+        let date = Date(timeIntervalSince1970: 1_800_000_000)
+        let account = Account(
+            id: 7, token: "old", instance: "https://gitlab.com", provider: .GitLab, createdAt: date,
+            refreshToken: "rt-1", tokenExpiresAt: date.addingTimeInterval(30), refreshTokenExpiresAt: nil
+        )
+        let refresher = OAuthTokenRefresher(
+            store: .init(load: { _ in account }, save: { _ in }),
+            transport: { request in
+                await recorder.record(request)
+                return Data(#"{"access_token":"new","refresh_token":"rt-2","expires_in":7200}"#.utf8)
+            },
+            now: { date }
+        )
+
+        let refreshed = try await refresher.validAccount(account)
+
+        XCTAssertEqual(refreshed.token, "new")
+        XCTAssertEqual(refreshed.refreshToken, "rt-2")
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.first?.url?.absoluteString, "https://gitlab.com/oauth/token")
+        let form = formBody(requests[0])
+        XCTAssertEqual(form["redirect_uri"], GitLabOAuth.redirectURI)
+        XCTAssertEqual(form["client_id"], GitLabOAuth.clientID)
+        XCTAssertNil(form["client_secret"])
+    }
+
+    func testBearerHeaderForAllTokenTypes() {
+        XCTAssertEqual(NetworkManagerGitLab.authHeaders(token: "abc"), ["Authorization": "Bearer abc"])
     }
 }

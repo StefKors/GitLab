@@ -85,38 +85,55 @@ class NetworkManagerGitLab {
       "{\n    \"query\": \"{\(target){name \(type.rawValue)(state:opened){edges{node{state id title draft webUrl reference createdAt updatedAt sourceBranch targetBranch labels{edges{node{id description color textColor title}}}targetProject{id name path webUrl avatarUrl namespace{id fullName fullPath}repository{rootRef}group{id name fullName fullPath webUrl}}approvedBy{edges{node{id name username avatarUrl}}}mergeStatusEnum userDiscussionsCount userNotesCount headPipeline{id active status mergeRequestEventType stages{edges{node{id status name jobs{edges{node{id active name status detailedStatus{id detailsPath text label group tooltip icon}}}}}}}}}}}}}\",\n    \"variables\": {}\n}"
   }
 
+  /// OAuth access tokens and personal access tokens are both accepted as a Bearer token.
+  /// (`private_token` / `Private-Token` only work for personal access tokens.)
+  static func authHeaders(token: String) -> [String: String] {
+    ["Authorization": "Bearer \(token)"]
+  }
+
+  /// Runs a request with a valid access token: refreshes expiring OAuth tokens up front, and once more on a 401.
+  func send<T>(account: Account, _ perform: (Account) async throws -> T) async throws -> T {
+    let current = try await OAuthTokenRefresher.shared.validAccount(account)
+    do {
+      return try await perform(current)
+    } catch APIError.unacceptableStatusCode(401) where current.refreshToken != nil {
+      let refreshed = try await OAuthTokenRefresher.shared.validAccount(current, rejectedToken: current.token)
+      return try await perform(refreshed)
+    }
+  }
+
   func authoredMergeRequestsReq(with account: Account) -> Request<GitLab.GitLabQuery> {
       Request.init(
         path: "/graphql",
         method: .post,
-        query: [("private_token", account.token)],
         body: Self.getQuery(.authoredMergeRequests),
-        headers: [
+        headers: Self.authHeaders(token: account.token).merging([
             "Content-Type": "application/json; charset=utf-8"
-        ]
+        ]) { $1 }
       )
   }
 
   func reviewRequestedMergeRequestsReq(with account: Account) -> Request<GitLab.GitLabQuery> {
     Request.init(path: "/graphql", method: .post, query: [
-      ("query", Self.getQuery(.reviewRequestedMergeRequests)),
-      ("private_token", account.token)
-    ])
+      ("query", Self.getQuery(.reviewRequestedMergeRequests))
+    ], headers: Self.authHeaders(token: account.token))
   }
 
-  func validateToken(instance: String, token: String) async -> AccessToken? {
-    let accessTokenReq: Request<AccessToken> = Request.init(path: "/v4/personal_access_tokens/self", query: [
-      ("private_token", token)
-    ])
+  private struct CurrentUser: Decodable {
+    let id: Int
+  }
+
+  /// Checks that a token (personal access token or OAuth access token) can read the current user.
+  func validateToken(instance: String, token: String) async -> Bool {
+    let request: Request<CurrentUser> = Request.init(path: "/v4/user", headers: Self.authHeaders(token: token))
 
     do {
       let baseURL = try normalizedAPIBaseURL(from: instance)
-      let response: AccessToken? = try await APIClient(baseURL: URL(string: baseURL)).send(accessTokenReq).value
-
-      return response
+      _ = try await APIClient(baseURL: URL(string: baseURL)).send(request).value
+      return true
     } catch {
-      print(error.localizedDescription)
-      return nil
+      logger.error("Token validation failed: \(error.localizedDescription)")
+      return false
     }
   }
 
@@ -156,7 +173,9 @@ class NetworkManagerGitLab {
 extension NetworkManagerGitLab {
     func fetchAuthoredMergeRequests(with account: Account) async throws -> [GitLab.MergeRequest]? {
         let client = try getClient(instance: account.instance)
-        let value: GitLab.GitLabQuery = try await client.send(authoredMergeRequestsReq(with: account)).value
+        let value: GitLab.GitLabQuery = try await send(account: account) { account in
+            try await client.send(authoredMergeRequestsReq(with: account)).value
+        }
         return value.authoredMergeRequests
     }
     
@@ -177,23 +196,25 @@ extension NetworkManagerGitLab {
 extension NetworkManagerGitLab {
   func fetchReviewRequestedMergeRequests(with account: Account) async throws -> [GitLab.MergeRequest]? {
     let client = try getClient(instance: account.instance)
-    let response: GitLab.GitLabQuery = try await client.send(reviewRequestedMergeRequestsReq(with: account)).value
+    let response: GitLab.GitLabQuery = try await send(account: account) { account in
+      try await client.send(reviewRequestedMergeRequestsReq(with: account)).value
+    }
     return response.reviewRequestedMergeRequests
   }
 }
 
 extension NetworkManagerGitLab {
   func fetchLatestBranchPush(with account: Account, repos: [LaunchpadRepo]) async throws -> NoticeMessage? {
-    let req: Request<GitLab.PushEvents> = Request.init(path: "/v4/events", query: [
-      ("after", getYesterdayDate()),
-      ("scope", "read_user"),
-      ("action", "pushed"),
-      ("private_token", account.token)
-    ])
-
     let client = try getClient(instance: account.instance)
 
-    let response: GitLab.PushEvents = try await client.send(req).value
+    let response: GitLab.PushEvents = try await send(account: account) { account in
+      let req: Request<GitLab.PushEvents> = Request.init(path: "/v4/events", query: [
+        ("after", getYesterdayDate()),
+        ("scope", "read_user"),
+        ("action", "pushed")
+      ], headers: Self.authHeaders(token: account.token))
+      return try await client.send(req).value
+    }
 
     let actionCounts = Dictionary(grouping: response, by: { $0.actionName?.rawValue ?? "unknown" })
       .mapValues(\.count)
@@ -268,14 +289,14 @@ extension NetworkManagerGitLab {
 
     let projectQuery = "{ projects(ids: [\(projectIds)]) { edges { node { id name path webUrl avatarUrl repository { rootRef } namespace { id fullPath fullName } group { id name fullName     fullPath webUrl } } } } }"
 
-    let req: Request<GitLab.TargetProjectsQuery> = Request.init(path: "/graphql", query: [
-      ("query", projectQuery),
-      ("private_token", account.token)
-    ])
-
     let client = try getClient(instance: account.instance)
 
-    let fullProject: GitLab.TargetProjectsQuery = try await client.send(req).value
+    let fullProject: GitLab.TargetProjectsQuery = try await send(account: account) { account in
+      let req: Request<GitLab.TargetProjectsQuery> = Request.init(path: "/graphql", query: [
+        ("query", projectQuery)
+      ], headers: Self.authHeaders(token: account.token))
+      return try await client.send(req).value
+    }
 
     return fullProject.data?.projects?.edges?.compactMap({ edge in
       return edge.node

@@ -25,7 +25,7 @@ enum GitHubNetworkError: LocalizedError {
 class NetworkManagerGitHub {
     static let shared = NetworkManagerGitHub()
 
-    var tokenRefresher: GitHubTokenRefresher = .shared
+    var tokenRefresher: OAuthTokenRefresher = .shared
 
     private let defaultGitHubAPIBaseURL = "https://api.github.com"
     var clients: [String: APIClient] = [
