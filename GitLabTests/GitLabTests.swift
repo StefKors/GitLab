@@ -205,6 +205,9 @@ final class ReliabilityTests: XCTestCase {
                 table.column("instance", .text).notNull()
                 table.column("provider", .jsonb).notNull()
                 table.column("createdAt", .datetime).notNull()
+                table.column("refreshToken", .text)
+                table.column("tokenExpiresAt", .datetime)
+                table.column("refreshTokenExpiresAt", .datetime)
             }
 
             try db.create(table: "universalMergeRequest") { table in
@@ -329,5 +332,241 @@ final class ReliabilityTests: XCTestCase {
         XCTAssertEqual(AccountSlotPolicy.maxAllowedAccounts(for: purchasedProductIDs), 10)
         XCTAssertNil(AccountSlotPolicy.nextRequiredProductID(for: purchasedProductIDs))
         XCTAssertFalse(AccountSlotPolicy.canAddAccount(currentCount: 10, purchasedProductIDs: purchasedProductIDs))
+    }
+}
+
+// MARK: - GitHub OAuth
+
+private final class Mutex<Value>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: Value
+    init(_ value: Value) { self.value = value }
+    func withLock<R>(_ body: (inout Value) -> R) -> R {
+        lock.lock()
+        defer { lock.unlock() }
+        return body(&value)
+    }
+}
+
+private actor CallRecorder {
+    private(set) var requests: [URLRequest] = []
+    func record(_ request: URLRequest) { requests.append(request) }
+}
+
+private func formBody(_ request: URLRequest) -> [String: String] {
+    let body = request.httpBody.flatMap { String(data: $0, encoding: .utf8) } ?? ""
+    var components = URLComponents()
+    components.percentEncodedQuery = body
+    return Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+}
+
+final class GitHubOAuthTests: XCTestCase {
+    private let referenceDate = Date(timeIntervalSince1970: 1_800_000_000)
+
+    private func makeAccount(
+        id: Int64 = 1,
+        expiresIn: TimeInterval? = 3600,
+        refreshToken: String? = "refresh-1",
+        refreshExpiresIn: TimeInterval? = 86_400
+    ) -> Account {
+        Account(
+            id: id,
+            token: "access-1",
+            instance: "https://github.com",
+            provider: .GitHub,
+            createdAt: referenceDate,
+            refreshToken: refreshToken,
+            tokenExpiresAt: expiresIn.map { referenceDate.addingTimeInterval($0) },
+            refreshTokenExpiresAt: refreshExpiresIn.map { referenceDate.addingTimeInterval($0) }
+        )
+    }
+
+    private func makeRefresher(
+        persisted: Account?,
+        recorder: CallRecorder,
+        saved: Mutex<[Account]> = Mutex([]),
+        saveFails: Bool = false,
+        response: String = #"{"access_token":"access-2","refresh_token":"refresh-2","expires_in":28800,"refresh_token_expires_in":15897600}"#
+    ) -> GitHubTokenRefresher {
+        let date = referenceDate
+        return GitHubTokenRefresher(
+            store: .init(
+                load: { _ in persisted },
+                save: { account in
+                    if saveFails { throw NSError(domain: "test", code: 1) }
+                    saved.withLock { $0.append(account) }
+                }
+            ),
+            transport: { request in
+                await recorder.record(request)
+                try await Task.sleep(for: .milliseconds(20))
+                return Data(response.utf8)
+            },
+            now: { date }
+        )
+    }
+
+    func testDeviceCodeDecoding() throws {
+        let json = #"{"device_code":"d","user_code":"WDJB-MJHT","verification_uri":"https://github.com/login/device","expires_in":900,"interval":5}"#
+        let code = try JSONDecoder().decode(GitHubDeviceFlow.DeviceCode.self, from: Data(json.utf8))
+        XCTAssertEqual(code.userCode, "WDJB-MJHT")
+        XCTAssertEqual(code.interval, 5)
+    }
+
+    func testPollingHandlesPendingSlowDownAndSuccess() async throws {
+        let code = GitHubDeviceFlow.DeviceCode(
+            deviceCode: "dev", userCode: "AAAA-BBBB",
+            verificationURI: URL(string: "https://github.com/login/device")!, expiresIn: 900, interval: 5
+        )
+        let responses = Mutex([
+            #"{"error":"authorization_pending"}"#,
+            #"{"error":"slow_down","interval":10}"#,
+            #"{"access_token":"gho_abc","refresh_token":"ghr_abc","expires_in":28800,"refresh_token_expires_in":100}"#
+        ])
+        let sleeps = Mutex<[Duration]>([])
+        let date = referenceDate
+        let token = try await GitHubDeviceFlow.pollForToken(
+            code,
+            transport: { request in
+                XCTAssertEqual(formBody(request)["device_code"], "dev")
+                return Data(responses.withLock { $0.removeFirst() }.utf8)
+            },
+            sleep: { duration in sleeps.withLock { $0.append(duration) } },
+            now: { date }
+        )
+        XCTAssertEqual(token.accessToken, "gho_abc")
+        XCTAssertEqual(token.refreshToken, "ghr_abc")
+        XCTAssertEqual(token.accessTokenExpiresAt, referenceDate.addingTimeInterval(28_800))
+        XCTAssertEqual(sleeps.withLock { $0 }, [.seconds(5), .seconds(5), .seconds(10)])
+    }
+
+    func testPollingMapsDeniedAndExpired() async {
+        let code = GitHubDeviceFlow.DeviceCode(
+            deviceCode: "dev", userCode: "x", verificationURI: URL(string: "https://github.com/login/device")!,
+            expiresIn: 900, interval: 1
+        )
+        for (error, expected) in [("access_denied", GitHubOAuthError.denied), ("expired_token", .expired)] {
+            do {
+                _ = try await GitHubDeviceFlow.pollForToken(
+                    code,
+                    transport: { _ in Data(#"{"error":"\#(error)"}"#.utf8) },
+                    sleep: { _ in }
+                )
+                XCTFail("expected \(expected)")
+            } catch {
+                XCTAssertEqual(error as? GitHubOAuthError, expected)
+            }
+        }
+    }
+
+    func testNonExpiringAndNonOAuthAccountsAreNeverRefreshed() async throws {
+        let recorder = CallRecorder()
+        let refresher = makeRefresher(persisted: nil, recorder: recorder)
+        var pat = makeAccount(refreshToken: nil)
+        pat.tokenExpiresAt = nil
+        _ = try await refresher.validAccount(pat)
+        let freshOAuth = try await refresher.validAccount(makeAccount(expiresIn: 3600), rejectedToken: nil)
+        XCTAssertEqual(freshOAuth.token, "access-1")
+        let calls = await recorder.requests.count
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testExpiringTokenIsRefreshedAndPersisted() async throws {
+        let recorder = CallRecorder()
+        let saved = Mutex<[Account]>([])
+        let account = makeAccount(expiresIn: 60) // inside the 5 minute leeway
+        let refresher = makeRefresher(persisted: account, recorder: recorder, saved: saved)
+
+        let result = try await refresher.validAccount(account)
+
+        XCTAssertEqual(result.token, "access-2")
+        XCTAssertEqual(result.refreshToken, "refresh-2")
+        XCTAssertEqual(result.tokenExpiresAt, referenceDate.addingTimeInterval(28_800))
+        XCTAssertEqual(saved.withLock { $0 }.map(\.token), ["access-2"])
+
+        let requests = await recorder.requests
+        XCTAssertEqual(requests.count, 1)
+        let form = formBody(requests[0])
+        XCTAssertEqual(form["grant_type"], "refresh_token")
+        XCTAssertEqual(form["refresh_token"], "refresh-1")
+        XCTAssertEqual(form["client_id"], GitHubOAuth.clientID)
+        XCTAssertNil(form["client_secret"], "device-flow tokens refresh without a client secret")
+    }
+
+    func testConcurrentCallersShareOneRefresh() async throws {
+        let recorder = CallRecorder()
+        let account = makeAccount(expiresIn: 10)
+        let refresher = makeRefresher(persisted: account, recorder: recorder)
+
+        let tokens = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0..<5 { group.addTask { try await refresher.validAccount(account).token } }
+            return try await group.reduce(into: []) { $0.append($1) }
+        }
+
+        XCTAssertEqual(Set(tokens), ["access-2"])
+        let calls = await recorder.requests.count
+        XCTAssertEqual(calls, 1, "refresh tokens are single use, so only one refresh may happen")
+    }
+
+    func testRejectedTokenForcesRefreshEvenIfNotExpired() async throws {
+        let recorder = CallRecorder()
+        let account = makeAccount(expiresIn: 3600)
+        let refresher = makeRefresher(persisted: account, recorder: recorder)
+        let result = try await refresher.validAccount(account, rejectedToken: "access-1")
+        XCTAssertEqual(result.token, "access-2")
+    }
+
+    func testRejectedTokenAlreadyRotatedDoesNotRefreshAgain() async throws {
+        let recorder = CallRecorder()
+        var rotated = makeAccount(expiresIn: 3600)
+        rotated.token = "access-2"
+        let refresher = makeRefresher(persisted: rotated, recorder: recorder)
+        let result = try await refresher.validAccount(makeAccount(), rejectedToken: "access-1")
+        XCTAssertEqual(result.token, "access-2")
+        let calls = await recorder.requests.count
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testBadRefreshTokenRequiresReauthentication() async {
+        let recorder = CallRecorder()
+        let account = makeAccount(expiresIn: 10)
+        let refresher = makeRefresher(
+            persisted: account, recorder: recorder,
+            response: #"{"error":"bad_refresh_token","error_description":"The refresh token passed is incorrect or expired."}"#
+        )
+        do {
+            _ = try await refresher.validAccount(account)
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertEqual(error as? GitHubOAuthError, .reauthenticationRequired)
+        }
+    }
+
+    func testExpiredRefreshTokenSkipsNetwork() async {
+        let recorder = CallRecorder()
+        let account = makeAccount(expiresIn: -10, refreshExpiresIn: -1)
+        let refresher = makeRefresher(persisted: account, recorder: recorder)
+        do {
+            _ = try await refresher.validAccount(account)
+            XCTFail("expected failure")
+        } catch {
+            XCTAssertEqual(error as? GitHubOAuthError, .reauthenticationRequired)
+        }
+        let calls = await recorder.requests.count
+        XCTAssertEqual(calls, 0)
+    }
+
+    func testRotatedTokensSurviveFailedPersistence() async throws {
+        let recorder = CallRecorder()
+        let account = makeAccount(expiresIn: 10)
+        let refresher = makeRefresher(persisted: account, recorder: recorder, saveFails: true)
+
+        let first = try await refresher.validAccount(account)
+        let second = try await refresher.validAccount(account)
+
+        XCTAssertEqual(first.token, "access-2")
+        XCTAssertEqual(second.token, "access-2")
+        let calls = await recorder.requests.count
+        XCTAssertEqual(calls, 1, "must not reuse the already-consumed refresh token")
     }
 }

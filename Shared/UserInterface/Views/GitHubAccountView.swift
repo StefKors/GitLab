@@ -26,6 +26,16 @@ struct GitHubAccountView: View {
     @State private var instance: String = "https://api.github.com"
 
     @State private var state: SubmitState = .readyToSubmit
+    @State private var oauthToken: GitHubOAuthToken?
+    @State private var deviceCode: GitHubDeviceFlow.DeviceCode?
+    @State private var signInTask: Task<Void, Never>?
+    @State private var signInError: String?
+    @Environment(\.openURL) private var openURL
+
+    private var isDotCom: Bool {
+        guard let host = URL(string: instance)?.host?.lowercased() else { return false }
+        return host == "github.com" || host == "api.github.com"
+    }
 
 //    var tokenInformation: AccessToken? {
 //        if case .success(let token) = state {
@@ -41,9 +51,17 @@ struct GitHubAccountView: View {
 
     var body: some View {
         Section {
+            if isDotCom {
+                signInRow
+            }
+
             TextField("GitHub Token", text: $token, prompt: Text("Enter token here..."))
-                .onChange(of: token, initial: false) { _, _ in
-                    state = .readyToSubmit
+                .onChange(of: token, initial: false) { _, newValue in
+                    // Editing the token by hand discards the OAuth session
+                    if oauthToken?.accessToken != newValue {
+                        oauthToken = nil
+                        state = .readyToSubmit
+                    }
                 }
 
             TextField("Base URL", text: $instance, prompt: Text("https://www.gitlab.com"))
@@ -60,6 +78,7 @@ struct GitHubAccountView: View {
                 .foregroundStyle(.secondary)
         } footer: {
             Button("Close") {
+                signInTask?.cancel()
                 dismiss()
             }
 
@@ -87,6 +106,55 @@ struct GitHubAccountView: View {
                 })
             }
         }
+    }
+
+    @ViewBuilder
+    private var signInRow: some View {
+        if let deviceCode {
+            LabeledContent("Enter this code on GitHub") {
+                HStack {
+                    Text(deviceCode.userCode)
+                        .font(.system(.title3, design: .monospaced).bold())
+                        .textSelection(.enabled)
+                    Button("Open GitHub") { openURL(deviceCode.verificationURI) }
+                    Button("Cancel") { cancelSignIn() }
+                }
+            }
+        } else {
+            LabeledContent("Sign in") {
+                Button("Sign in with GitHub", action: startSignIn)
+            }
+        }
+        if let signInError {
+            Text(signInError).foregroundStyle(.red)
+        }
+    }
+
+    private func startSignIn() {
+        signInError = nil
+        signInTask?.cancel()
+        signInTask = Task {
+            do {
+                let code = try await GitHubDeviceFlow.requestCode()
+                deviceCode = code
+                openURL(code.verificationURI)
+                let result = try await GitHubDeviceFlow.pollForToken(code)
+                oauthToken = result
+                token = result.accessToken
+                deviceCode = nil
+                state = .success(token: result.accessToken)
+            } catch is CancellationError {
+                deviceCode = nil
+            } catch {
+                deviceCode = nil
+                signInError = error.localizedDescription
+            }
+        }
+    }
+
+    private func cancelSignIn() {
+        signInTask?.cancel()
+        deviceCode = nil
     }
 
     func handleSubmit() {
@@ -128,16 +196,25 @@ struct GitHubAccountView: View {
             return
         }
 
-        addAccount(token: token, instance: instance)
+        addAccount(token: token, instance: instance, oauth: oauthToken)
         dismiss()
     }
 
-    func addAccount(token: String, instance: String) {
+    func addAccount(token: String, instance: String, oauth: GitHubOAuthToken?) {
         Task {
             do {
                 try await database.write { db in
-                    try Account.insert(Account(token: token, instance: instance, provider: .GitHub))
-                        .execute(db)
+                    try Account.insert(
+                        Account(
+                            token: token,
+                            instance: instance,
+                            provider: .GitHub,
+                            refreshToken: oauth?.refreshToken,
+                            tokenExpiresAt: oauth?.accessTokenExpiresAt,
+                            refreshTokenExpiresAt: oauth?.refreshTokenExpiresAt
+                        )
+                    )
+                    .execute(db)
                 }
             } catch {
                 print("[Add GitHub Account] Failed to add account: \(error.localizedDescription)")

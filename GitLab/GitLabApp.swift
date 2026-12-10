@@ -214,6 +214,14 @@ struct GitLabApp: App {
             }
         }
 
+        migrator.registerMigration("Add OAuth refresh token columns to Account") { db in
+            try db.alter(table: Account.tableName) { table in
+                table.add(column: "refreshToken", .text)
+                table.add(column: "tokenExpiresAt", .datetime)
+                table.add(column: "refreshTokenExpiresAt", .datetime)
+            }
+        }
+
         migrator.registerMigration("Create UniversalMergeRequest table") { db in
             try db.create(table: UniversalMergeRequest.tableName) { table in
                 table.column("id", .text).notNull().unique()

@@ -25,6 +25,11 @@ struct Account: FetchableRecord, Identifiable, Equatable, Codable, MutablePersis
     @Column(as: GitProvider.JSONRepresentation.self)
     var provider: GitProvider
     var createdAt: Date = Date.now
+    /// OAuth refresh token (GitHub sign-in only). `nil` for personal access tokens.
+    var refreshToken: String?
+    /// When `token` stops working. `nil` for non-expiring tokens.
+    var tokenExpiresAt: Date?
+    var refreshTokenExpiresAt: Date?
 
     mutating func didInsert(_ inserted: InsertionSuccess) {
         id = inserted.rowID

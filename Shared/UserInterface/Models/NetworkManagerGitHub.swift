@@ -25,6 +25,8 @@ enum GitHubNetworkError: LocalizedError {
 class NetworkManagerGitHub {
     static let shared = NetworkManagerGitHub()
 
+    var tokenRefresher: GitHubTokenRefresher = .shared
+
     private let defaultGitHubAPIBaseURL = "https://api.github.com"
     var clients: [String: APIClient] = [
         "https://api.github.com": APIClient(baseURL: URL(string: "https://api.github.com")!)
@@ -74,15 +76,26 @@ class NetworkManagerGitHub {
     // https://docs.github.com/en/graphql/overview/explorer
     // https://api.github.com/graphql
     func fetchAuthoredPullRequests(with account: Account) async throws -> [GitHub.PullRequestsNode]? {
-        let client = try getClient(instance: account.instance)
-        let response = try await client.send(authoredMergeRequestsReq(with: account))
-        return response.value.authoredPullRequests
+        let response = try await send(account: account) { authoredMergeRequestsReq(with: $0) }
+        return response.authoredPullRequests
     }
 
     func fetchReviewRequestedPullRequests(with account: Account) async throws -> [GitHub.PullRequestsNode]? {
+        let response = try await send(account: account) { reviewRequestedPullRequestsReq(with: $0) }
+        return response.reviewRequestedPullRequests
+    }
+
+    /// Sends a request with a valid access token: refreshes expiring OAuth tokens up front, and once more
+    /// if GitHub answers 401 (e.g. the token was revoked or rotated elsewhere).
+    private func send<T: Decodable>(account: Account, request: (Account) -> Request<T>) async throws -> T {
         let client = try getClient(instance: account.instance)
-        let response = try await client.send(reviewRequestedPullRequestsReq(with: account))
-        return response.value.reviewRequestedPullRequests
+        let current = try await tokenRefresher.validAccount(account)
+        do {
+            return try await client.send(request(current)).value
+        } catch APIError.unacceptableStatusCode(401) where current.refreshToken != nil {
+            let refreshed = try await tokenRefresher.validAccount(current, rejectedToken: current.token)
+            return try await client.send(request(refreshed)).value
+        }
     }
 
     func fetchAuthoredPullRequests(with account: Account) async throws -> [UniversalMergeRequest]? {
