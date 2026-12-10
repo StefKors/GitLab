@@ -7,31 +7,42 @@
 
 import SwiftUI
 
+/// Rounded gradient icon tile used in the settings sidebar and headers, like System Settings.
+struct SettingsIconChip: View {
+    let systemImage: String
+    let fill: Color
+    var size: CGFloat = 26
+
+    private var radius: CGFloat { size * 0.3 }
+
+    var body: some View {
+        Image(systemName: systemImage)
+            .foregroundColor(.white)
+            .imageScale(.small)
+            .symbolRenderingMode(.hierarchical)
+            .fontWeight(.bold)
+            .frame(width: size, height: size, alignment: .center)
+            .background {
+                LinearGradient(colors: [
+                    fill.lighter(by: 20),
+                    fill
+                ], startPoint: .top, endPoint: .bottom)
+                .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+                .shadow(color: Color.black.lighter(by: 10).opacity(0.7), radius: 2, y: 2)
+                .border(fill.darker(by: 10), width: 1, cornerRadius: radius)
+            }
+            .accessibilityHidden(true)
+    }
+}
+
 struct SettingsTitleView: View {
     let label: String
     let systemImage: String
     let fill: Color
 
-    private let radius: CGFloat = 8
     var body: some View {
         HStack {
-            Image(systemName: systemImage)
-                .foregroundColor(.white)
-                .imageScale(.small)
-                .symbolRenderingMode(.hierarchical)
-                .fontWeight(.bold)
-                .frame(width: 26, height: 26, alignment: .center)
-                .background {
-                    LinearGradient(colors: [
-                        fill.lighter(by: 20),
-                        fill
-                    ], startPoint: .top, endPoint: .bottom)
-                    .clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
-                    .shadow(color: Color.black.lighter(by: 10).opacity(0.7), radius: 2, y: 2)
-                    .border(fill.darker(by: 10), width: 1, cornerRadius: radius)
-                }
-            //                .padding(.leading, 6)
-
+            SettingsIconChip(systemImage: systemImage, fill: fill)
             Text(label)
         }
         .font(.title2)

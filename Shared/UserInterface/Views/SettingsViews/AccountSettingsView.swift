@@ -30,7 +30,7 @@ struct AccountSettingsView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SettingsTitleView(label: "Account", systemImage: "person.2.fill", fill: .blue.darker(by: 15))
+            SettingsTitleView(label: "Accounts", systemImage: "person.2.fill", fill: .blue.darker(by: 15))
                 .padding()
                 .padding(.leading, 4)
 

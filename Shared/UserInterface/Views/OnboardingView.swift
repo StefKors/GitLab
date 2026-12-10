@@ -72,6 +72,8 @@ struct OnboardingView: View {
 // MARK: - Steps
 
 private struct WelcomeStep: View {
+    static let iconSize: CGFloat = 128
+
     let next: () -> Void
     let skip: () -> Void
 
@@ -80,14 +82,14 @@ private struct WelcomeStep: View {
             Spacer(minLength: 0)
 
             ZStack {
-                BlueprintGrid()
+                BlueprintGrid(spacing: WelcomeStep.iconSize * BlueprintGrid.iconGridFraction)
                     .frame(width: 480, height: 300)
                     .mask(
                         RadialGradient(colors: [.black, .clear], center: .center, startRadius: 20, endRadius: 190)
                     )
                 Image(nsImage: NSApp.applicationIconImage)
                     .resizable()
-                    .frame(width: 128, height: 128)
+                    .frame(width: Self.iconSize, height: Self.iconSize)
                     .shadow(color: .black.opacity(0.25), radius: 14, y: 8)
                     .accessibilityHidden(true)
             }
@@ -239,24 +241,30 @@ private struct StepDots: View {
     }
 }
 
-/// The blueprint grid from the app icon, drawn as hairlines.
+/// The blueprint grid from the app icon, extended past its edges.
+/// Lines run through the view's center (where the icon sits) so they continue the icon's own grid.
 private struct BlueprintGrid: View {
-    var spacing: CGFloat = 32
+    /// Spacing of the icon's grid lines as a fraction of the full icon image (measured from MergerIcon.icns).
+    static let iconGridFraction: CGFloat = 223.5 / 1024
+
+    let spacing: CGFloat
 
     var body: some View {
         Canvas { context, size in
             var path = Path()
-            var x: CGFloat = 0
-            while x <= size.width {
+            let center = CGPoint(x: size.width / 2, y: size.height / 2)
+            let columns = Int(ceil(size.width / spacing / 2)) + 1
+            let rows = Int(ceil(size.height / spacing / 2)) + 1
+
+            for column in -columns...columns {
+                let x = center.x + CGFloat(column) * spacing
                 path.move(to: CGPoint(x: x, y: 0))
                 path.addLine(to: CGPoint(x: x, y: size.height))
-                x += spacing
             }
-            var y: CGFloat = 0
-            while y <= size.height {
+            for row in -rows...rows {
+                let y = center.y + CGFloat(row) * spacing
                 path.move(to: CGPoint(x: 0, y: y))
                 path.addLine(to: CGPoint(x: size.width, y: y))
-                y += spacing
             }
             context.stroke(path, with: .color(.blue.opacity(0.28)), lineWidth: 1)
         }

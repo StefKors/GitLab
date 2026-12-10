@@ -12,25 +12,51 @@ struct SettingsView: View {
     private enum Tabs: String, Hashable, CaseIterable {
         case general
         case account
-    }
 
+        var title: LocalizedStringKey {
+            switch self {
+            case .general: "General"
+            case .account: "Accounts"
+            }
+        }
+
+        var systemImage: String {
+            switch self {
+            case .general: "gearshape.fill"
+            case .account: "person.2.fill"
+            }
+        }
+
+        var fill: Color {
+            switch self {
+            case .general: .gray.darker(by: 15)
+            case .account: .blue.darker(by: 15)
+            }
+        }
+    }
 
     @State private var selectedTab: Tabs = .general
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            List(selection: $selectedTab) {
-                ForEach(Tabs.allCases, id: \.self) { tab in
-                    switch tab {
-                    case .general: SwiftUI.Label(tab.rawValue.capitalized, systemImage: "gear").tag(tab)
-                    case .account: SwiftUI.Label(tab.rawValue.capitalized, systemImage: "person.2.fill").tag(tab)
+            VStack(spacing: 0) {
+                List(selection: $selectedTab) {
+                    ForEach(Tabs.allCases, id: \.self) { tab in
+                        SwiftUI.Label {
+                            Text(tab.title)
+                        } icon: {
+                            SettingsIconChip(systemImage: tab.systemImage, fill: tab.fill, size: 22)
+                        }
+                        .tag(tab)
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .listStyle(.sidebar)
+                .padding(.top, 20)
+
+                SettingsAboutFooter()
             }
-            .scrollContentBackground(.hidden)
-            .listStyle(.sidebar)
             .frame(width: 180)
-            .padding(.top, 20)
 
             Divider()
 
@@ -40,8 +66,36 @@ struct SettingsView: View {
                 case .account: AccountSettingsView()
                 }
             }
-            .navigationTitle(selectedTab.rawValue.capitalized)
         }
+    }
+}
+
+/// App identity at the bottom of the sidebar: icon, name and version.
+private struct SettingsAboutFooter: View {
+    private var version: String {
+        let info = Bundle.main.infoDictionary
+        let short = info?["CFBundleShortVersionString"] as? String ?? ""
+        return "Version \(short)"
+    }
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(nsImage: NSApp.applicationIconImage)
+                .resizable()
+                .frame(width: 32, height: 32)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 0) {
+                Text("Merger")
+                    .font(.callout.weight(.semibold))
+                Text(version)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 12)
+        .accessibilityElement(children: .combine)
     }
 }
 

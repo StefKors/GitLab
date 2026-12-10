@@ -31,62 +31,77 @@ struct GeneralSettingsView: View {
 
             Form {
                 Section {
-                    LaunchAtLogin.Toggle()
-                    Toggle(isOn: $settings.showShareButton) { Text("Show share button") }
+                    LaunchAtLogin.Toggle("Open at login")
 
-                    Toggle(isOn: $settings.activationPolicy) { Text("Enable dock icon") }
-                        .disabled(isSettingActivationPolicy)
-                        .onChange(of: settings.activationPolicy) { oldValue, newValue in
-                            isSettingActivationPolicy = true
-                            /// Wait until the dock icon's appearance/disappearance animation completes before allowing to toggle it again.
-                            /// Otherwise, there is a chance of having multiple app icons in the dock :)
-                            Task {
-                                try? await Task.sleep(nanoseconds: NSEC_PER_MSEC * 150)
-                                isSettingActivationPolicy = false
-                            }
+                    Toggle(isOn: $settings.activationPolicy) {
+                        SettingRowLabel(
+                            title: "Show in Dock",
+                            detail: "Merger always lives in the menu bar. Turn this on to also show it in the Dock."
+                        )
+                    }
+                    .disabled(isSettingActivationPolicy)
+                    .onChange(of: settings.activationPolicy) { oldValue, newValue in
+                        isSettingActivationPolicy = true
+                        /// Wait until the dock icon's appearance/disappearance animation completes before allowing to toggle it again.
+                        /// Otherwise, there is a chance of having multiple app icons in the dock :)
+                        Task {
+                            try? await Task.sleep(nanoseconds: NSEC_PER_MSEC * 150)
+                            isSettingActivationPolicy = false
                         }
-
-                    Button("Hide or Show Dock Icon") {
-
                     }
                 } header: {
-                    Text("System")
+                    Text("Startup")
                         .foregroundStyle(.secondary)
                 }
 
                 Section {
-                    VStack(alignment: .leading) {
-                        Picker(selection: $settings.requestLanguage, content: {
-                            ForEach(RequestLanguageType.allCases) { type in
-                                if type == .auto {
-                                    HStack {
-                                        Text(type.rawValue) + Text(" (\(settings.language.rawValue))").foregroundStyle(.secondary)
-                                    }
-                                    .tag(type)
-                                } else {
-                                    Text(type.rawValue).tag(type)
-                                }
-
-                            }
-                        }, label: {
-                            Text("Request type")
-                        })
-
-                        HStack {
-                            Text("Automatic uses the right naming convention based on the first configured account.")
-                                .foregroundStyle(.secondary)
-                                .font(.callout)
-                            Spacer(minLength: 80)
-                                .background(.red)
-                        }
+                    Toggle(isOn: $settings.showShareButton) {
+                        SettingRowLabel(
+                            title: "Show share button",
+                            detail: "Adds a button to each row that copies a link to the request."
+                        )
                     }
+
+                    Picker(selection: $settings.requestLanguage) {
+                        ForEach(RequestLanguageType.allCases) { type in
+                            if type == .auto {
+                                (Text(type.rawValue) + Text(" (\(settings.language.rawValue))").foregroundStyle(.secondary))
+                                    .tag(type)
+                            } else {
+                                Text(type.rawValue).tag(type)
+                            }
+                        }
+                    } label: {
+                        Text("Request type")
+                    }
+
+                    Text("Automatic follows the naming of your first account: pull requests for GitHub, merge requests for GitLab.")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 } header: {
-                    Text("Language")
+                    Text("Merge Requests")
                         .foregroundStyle(.secondary)
                 }
             }
             .formStyle(.grouped)
             .groupBoxStyle(PlainGroupBoxStyle())
+        }
+    }
+}
+
+/// A setting's name with a quieter explanation underneath.
+struct SettingRowLabel: View {
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title)
+            Text(detail)
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 }

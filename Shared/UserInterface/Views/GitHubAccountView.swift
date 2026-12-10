@@ -70,8 +70,12 @@ struct GitHubAccountView: View {
     private var signInPrompt: some View {
         VStack(alignment: .leading, spacing: 10) {
             Button(action: startSignIn) {
-                Text("Sign in with GitHub")
-                    .frame(maxWidth: .infinity)
+                HStack(spacing: 8) {
+                    GitProviderView(provider: .GitHub)
+                        .frame(width: 18, height: 18)
+                    Text("Continue with GitHub")
+                }
+                .frame(maxWidth: .infinity)
             }
             .buttonStyle(.borderedProminent)
             .controlSize(.large)
