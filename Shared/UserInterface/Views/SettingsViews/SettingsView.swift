@@ -9,7 +9,7 @@ import SwiftUI
 
 struct SettingsView: View {
 
-    private enum Tabs: String, Hashable, CaseIterable {
+    enum Tabs: String, Hashable, CaseIterable {
         case general
         case account
 
@@ -35,7 +35,11 @@ struct SettingsView: View {
         }
     }
 
-    @State private var selectedTab: Tabs = .general
+    @State private var selectedTab: Tabs
+
+    init(selectedTab: Tabs = .general) {
+        _selectedTab = State(initialValue: selectedTab)
+    }
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {

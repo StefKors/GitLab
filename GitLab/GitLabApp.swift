@@ -16,6 +16,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
 
     /// Setting desired activation policy (`.regular` or `.accessory`) and showing app's windows
     func applicationDidFinishLaunching(_ notification: Notification) {
+#if DEBUG
+        if let state = ScreenshotState.current { return state.present() }
+#endif
         let newActivationPolicy: NSApplication.ActivationPolicy = activationPolicy && !isPreview ? .regular : .accessory
         NSApplication.shared.setActivationPolicy(newActivationPolicy)
     }
@@ -39,8 +42,15 @@ struct GitLabApp: App {
     // Non-Persisted state objects
     @StateObject private var noticeState = NoticeState()
     @StateObject private var networkState = NetworkState()
-    @StateObject private var accountSlotStore = AccountSlotStore()
+    @StateObject private var accountSlotStore = AccountSlotStore(connects: !GitLabApp.isScreenshot)
     private let startupDatabaseError: String?
+
+#if DEBUG
+    /// Showing one screenshot state (see Debug/ScreenshotState.swift), away from the real database.
+    static let isScreenshot = ScreenshotState.isActive
+#else
+    static let isScreenshot = false
+#endif
 
     static let dbInitLogger = Logger(subsystem: "com.stefkors.gitlab", category: "DatabaseInit")
 
@@ -51,6 +61,9 @@ struct GitLabApp: App {
         prepareDependencies {
             do {
                 let db = try Self.appDatabase()
+#if DEBUG
+                ScreenshotState.current?.seed(db)
+#endif
                 $0.defaultDatabase = db
                 Self.dbInitLogger.info("[MERGERDB] Main app database initialized and ready")
             } catch {
@@ -92,8 +105,9 @@ struct GitLabApp: App {
         .windowToolbarStyle(.unified(showsTitle: true))
         .windowResizability(.contentMinSize)
         .windowIdealSize(.fitToContent)
+        .defaultLaunchBehavior(Self.isScreenshot ? .suppressed : .automatic)
 
-        MenuBarExtra(isInserted: .constant(!isPreview), content: {
+        MenuBarExtra(isInserted: .constant(!isPreview && !Self.isScreenshot), content: {
             MenuBarRootView(
                 noticeState: noticeState,
                 networkState: networkState,
@@ -152,7 +166,7 @@ struct GitLabApp: App {
 #endif
         }
         @Dependency(\.context) var context
-        if context == .live {
+        if context == .live, !isScreenshot {
             Self.dbInitLogger.info("[MERGERDB] Main app database state: resolving URL (live context)")
             let fileManager = FileManager.default
             let groupIdentifier = "group.com.stefkors.gitlab"

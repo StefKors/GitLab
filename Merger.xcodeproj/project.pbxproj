@@ -787,6 +787,10 @@
 		8AFF87EE2BDA713800D21D16 /* IsInWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = IsInWidget.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		8AD0C5B12F02000100A55E75 /* Debug */ = {isa = PBXFileSystemSynchronizedRootGroup; explicitFileTypes = {}; explicitFolders = (); path = Debug; sourceTree = "<group>"; };
+/* End PBXFileSystemSynchronizedRootGroup section */
+
 /* Begin PBXFrameworksBuildPhase section */
 		8A31CB372866334000C94AC1 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
@@ -998,6 +1002,7 @@
 		8A5FC0F826EFD08E004136AB /* GitLab */ = {
 			isa = PBXGroup;
 			children = (
+				8AD0C5B12F02000100A55E75 /* Debug */,
 				8A33E9432CD3C21A00F2C148 /* ExtraWindow.swift */,
 				8A5FC0F926EFD08E004136AB /* GitLabApp.swift */,
 				8A3221C1301A219900815DFF /* MergerIcon.icon */,
@@ -1407,6 +1412,9 @@
 			dependencies = (
 				8A36AF1C2869B4110008B949 /* PBXTargetDependency */,
 				8AE8A6F52B989E9B002B3C9E /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				8AD0C5B12F02000100A55E75 /* Debug */,
 			);
 			name = Merger;
 			packageProductDependencies = (

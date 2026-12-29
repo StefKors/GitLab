@@ -122,7 +122,9 @@ final class AccountSlotStore: ObservableObject {
 
     private var transactionUpdatesTask: Task<Void, Never>?
 
-    init() {
+    /// - Parameter connects: Pass false to never ask the App Store for products or purchases.
+    init(connects: Bool = true) {
+        guard connects else { return }
         transactionUpdatesTask = observeTransactionUpdates()
         Task {
             await refresh()
@@ -262,7 +264,7 @@ final class AccountSlotStore: ObservableObject {
     }
 
     static var preview: AccountSlotStore {
-        let store = AccountSlotStore()
+        let store = AccountSlotStore(connects: false)
         store.entitlementState = AccountSlotEntitlementState(
             purchasedProductIDs: [
                 "com.stefkors.gitlab.accountslot.3",

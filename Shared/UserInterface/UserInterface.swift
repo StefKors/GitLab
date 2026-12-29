@@ -21,8 +21,9 @@ struct UserInterface: View {
     @FetchAll(Account.order(by: { $0.createdAt.desc() })) private var accounts: [Account]
     @FetchAll(LaunchpadRepo.order(by: { $0.updatedAt.desc() })) private var repos: [LaunchpadRepo]
 
-    @State private var selectedView: QueryType = .authoredMergeRequests
+    @State private var selectedView: QueryType
     @State private var activeRepoUrl: URL?
+    @Environment(\.isPreview) private var isPreview
 
     @State private var timelineDate: Date = .now
     private let timer = Timer.publish(every: 10, on: .main, in: .common).autoconnect()
@@ -32,6 +33,11 @@ struct UserInterface: View {
     @EnvironmentObject private var noticeState: NoticeState
     @EnvironmentObject private var networkState: NetworkState
     @StateObject private var widgetTimelineReloader = WidgetTimelineReloader()
+
+    init(selectedView: QueryType = .authoredMergeRequests, activeRepoUrl: URL? = nil) {
+        _selectedView = State(initialValue: selectedView)
+        _activeRepoUrl = State(initialValue: activeRepoUrl)
+    }
 
     private var selectedMergeRequests: [UniversalMergeRequest] {
         mergeRequests.filter { $0.type == selectedView }
@@ -93,6 +99,7 @@ struct UserInterface: View {
             os_signpost(.event, log: perfLog, name: "list_data_published", signpostID: listPublishID)
         }
         .task(id: "once") {
+            guard !isPreview else { return }
             let startupSignpostID = OSSignpostID(log: perfLog)
             os_signpost(.begin, log: perfLog, name: "initial_load", signpostID: startupSignpostID)
             await fetchReviewRequestedMRs()
@@ -102,6 +109,7 @@ struct UserInterface: View {
             os_signpost(.end, log: perfLog, name: "initial_load", signpostID: startupSignpostID)
         }
         .onReceive(timer) { _ in
+            guard !isPreview else { return }
             timelineDate = .now
             Task {
                 let refreshSignpostID = OSSignpostID(log: perfLog)
@@ -583,13 +591,16 @@ private final class WidgetTimelineReloader: ObservableObject {
 private struct MergeRequestHeaderView: View {
     @Binding var selectedView: QueryType
     @EnvironmentObject private var settings: SettingsState
+    @Environment(\.isPreview) private var isPreview
 
     var body: some View {
         Picker(selection: $selectedView, content: {
             Text("\(settings.language.rawValue)s").tag(QueryType.authoredMergeRequests)
             Text("Review requested").tag(QueryType.reviewRequestedMergeRequests)
 #if DEBUG
-            Text("Debug Network").tag(QueryType.networkDebug)
+            if !isPreview {
+                Text("Debug Network").tag(QueryType.networkDebug)
+            }
 #endif
         }, label: {
             EmptyView()

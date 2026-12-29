@@ -41,7 +41,19 @@
 </p>
 
 -------
-  <img src="Images/preview_1.png">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Screenshots/composed/mac/dark/01-list.jpg">
+  <source media="(prefers-color-scheme: light)" srcset="Screenshots/composed/mac/light/01-list.jpg">
+  <img alt="Merger showing merge requests with their pipelines" src="Screenshots/composed/mac/light/01-list.jpg">
+</picture>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="Screenshots/elements/dark/requests-fan.png">
+  <source media="(prefers-color-scheme: light)" srcset="Screenshots/elements/light/requests-fan.png">
+  <img alt="Three merge requests: one failed, one running, one approved" src="Screenshots/elements/light/requests-fan.png">
+</picture>
+
+The images come from a script; see [Scripts/screenshots](Scripts/screenshots/README.md).
   
 This repository contains **Merger**, (also known as GitLab Widget, Merge Requeest for Gitlab) a macOS menu bar widget that shows your latest merge/pull request activity.   
   
