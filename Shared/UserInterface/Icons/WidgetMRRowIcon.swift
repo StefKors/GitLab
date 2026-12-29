@@ -11,15 +11,24 @@ struct WidgetMRRowIcon: View {
     let request: UniversalMergeRequest
     let providers: [GitProvider]
     let account: Account?
+
     var body: some View {
-        HStack( spacing: 4) {
+        if let url = request.url {
+            Link(destination: url) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private var content: some View {
+        HStack(spacing: 4) {
             if providers.count > 1, let provider = account?.provider {
                 GitProviderView(provider: provider)
                     .frame(width: 18, height: 18, alignment: .center)
             }
 
-            TitleWebLink(linkText: request.title ?? "untitled", destination: request.url, weight: .regular)
-                .multilineTextAlignment(.leading)
+            MRTitleView(linkText: request.title ?? "untitled", weight: .regular)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -28,6 +37,7 @@ struct WidgetMRRowIcon: View {
                 WidgetApprovedReviewIcon()
             }
         }
+        .contentShape(Rectangle())
     }
 }
 

@@ -6,7 +6,6 @@
 //
 
 import Foundation
-import GRDB
 import SQLiteData
 
 enum GitProvider: String, Codable, CaseIterable, Hashable {
@@ -15,9 +14,7 @@ enum GitProvider: String, Codable, CaseIterable, Hashable {
 }
 
 @Table
-struct Account: FetchableRecord, Identifiable, Equatable, Codable, MutablePersistableRecord {
-    
-
+struct Account: Identifiable, Equatable, Codable {
     /// AutoIncrementedPrimaryKey
     var id: Int64?
     var token: String
@@ -30,10 +27,6 @@ struct Account: FetchableRecord, Identifiable, Equatable, Codable, MutablePersis
     /// When `token` stops working. `nil` for non-expiring tokens.
     var tokenExpiresAt: Date?
     var refreshTokenExpiresAt: Date?
-
-    mutating func didInsert(_ inserted: InsertionSuccess) {
-        id = inserted.rowID
-    }
 }
 
 extension Account {

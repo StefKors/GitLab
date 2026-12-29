@@ -6,23 +6,11 @@
 //
 
 import SwiftUI
-import SQLiteData
 
 struct MediumMergeRequestWidgetInterface: View {
     var mergeRequests: [UniversalMergeRequest]
     var accounts: [Account]
-    var repos: [LaunchpadRepo]
     var selectedView: QueryType
-
-    private var filteredMRs: [UniversalMergeRequest] {
-        if selectedView == .reviewRequestedMergeRequests {
-            return mergeRequests.filter { mr in
-                mr.isApproved == false
-            }
-        }
-
-        return mergeRequests
-    }
 
     private var providers: [GitProvider] {
         Array(Set(accounts.compactMap { $0.provider }))
@@ -30,38 +18,10 @@ struct MediumMergeRequestWidgetInterface: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("db path: \(WidgetDatabase.databasePath)")
-            Text("fetching: \(mergeRequests.count) MRs from db")
-            if selectedView == .reviewRequestedMergeRequests {
-                ViewThatFits(in: .horizontal, content: {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(Image(.mergeRequest))
-                        Text("^[\(mergeRequests.count) reviews](inflect: true) requested")
-                    }
-
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(Image(.mergeRequest))
-                        Text(mergeRequests.count.description)
-                    }
-                })
-            }
-
-            if selectedView == .authoredMergeRequests {
-                ViewThatFits(in: .horizontal, content: {
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(Image(.branch))
-                        Text("^[\(mergeRequests.count) merge requests](inflect: true)")
-                    }
-
-                    HStack(alignment: .center, spacing: 6) {
-                        Text(Image(.branch))
-                        Text(mergeRequests.count.description)
-                    }
-                })
-            }
+            MergeRequestWidgetHeader(count: mergeRequests.count, selectedView: selectedView)
 
             VStack(alignment: .leading, spacing: 4) {
-                ForEach(Array(filteredMRs.prefix(5)), id: \.id) { request in
+                ForEach(Array(mergeRequests.prefix(5)), id: \.id) { request in
                     let account = accounts.first(where: { $0.id == request.accountsId })
                     WidgetMRRowIcon(request: request, providers: providers, account: account)
                 }
@@ -75,9 +35,8 @@ struct MediumMergeRequestWidgetInterface: View {
     VStack {
         GroupBox {
             MediumMergeRequestWidgetInterface(
-                mergeRequests: [.preview, .preview, .preview3, .preview2],
+                mergeRequests: [.preview, .preview4, .preview3, .preview2],
                 accounts: [.preview],
-                repos: [],
                 selectedView: .reviewRequestedMergeRequests
             )
             .padding(20)
@@ -87,7 +46,6 @@ struct MediumMergeRequestWidgetInterface: View {
             MediumMergeRequestWidgetInterface(
                 mergeRequests: [.preview, .previewGitHub, .preview3, .preview2],
                 accounts: [.preview, .previewGitHub],
-                repos: [],
                 selectedView: .authoredMergeRequests
             )
             .padding(20)
@@ -98,9 +56,8 @@ struct MediumMergeRequestWidgetInterface: View {
 
 #Preview {
     MediumMergeRequestWidgetInterface(
-        mergeRequests: [.preview, .preview, .preview, .preview],
+        mergeRequests: [.preview, .preview2, .preview3, .preview4],
         accounts: [.preview],
-        repos: [],
         selectedView: .authoredMergeRequests
     )
 }

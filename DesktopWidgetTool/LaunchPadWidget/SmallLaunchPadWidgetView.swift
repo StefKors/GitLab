@@ -13,7 +13,11 @@ struct SmallLaunchPadWidgetView: View {
     var body: some View {
         WrappingHStack {
             ForEach(repos.prefix(9), id: \.id) { repo in
-                LaunchpadImage(repo: repo)
+                Link(destination: repo.url) {
+                    LaunchpadImage(repo: repo)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(repo.name)
             }
         }
         .padding(.vertical)
@@ -21,5 +25,5 @@ struct SmallLaunchPadWidgetView: View {
 }
 
 #Preview {
-    SmallLaunchPadWidgetView(repos: [])
+    SmallLaunchPadWidgetView(repos: [.preview, .preview2, .preview3])
 }

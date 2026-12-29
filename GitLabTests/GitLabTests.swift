@@ -7,6 +7,7 @@
 
 import XCTest
 import GRDB
+import SQLiteData
 @testable import Merger
 
 class GitLabTests: XCTestCase {
@@ -196,50 +197,6 @@ class GitLabTests: XCTestCase {
 }
 
 final class ReliabilityTests: XCTestCase {
-    private func makeDatabase() throws -> DatabaseQueue {
-        let db = try DatabaseQueue()
-        try db.write { db in
-            try db.create(table: "account") { table in
-                table.autoIncrementedPrimaryKey("id")
-                table.column("token", .text).notNull()
-                table.column("instance", .text).notNull()
-                table.column("provider", .jsonb).notNull()
-                table.column("createdAt", .datetime).notNull()
-                table.column("refreshToken", .text)
-                table.column("tokenExpiresAt", .datetime)
-                table.column("refreshTokenExpiresAt", .datetime)
-            }
-
-            try db.create(table: "universalMergeRequest") { table in
-                table.column("id", .text).notNull().unique()
-                table.column("requestID", .text).notNull()
-                table.column("createdAt", .datetime).notNull()
-                table.column("provider", .jsonb).notNull()
-                table.column("mergeRequest", .jsonb)
-                table.column("pullRequest", .jsonb)
-                table.column("accountsId", .integer)
-                    .references("account", column: "id", onDelete: .cascade)
-                    .notNull()
-                table.column("type", .jsonb)
-            }
-
-            try db.create(table: "launchpadRepo") { table in
-                table.column("id", .text).notNull().unique()
-                table.column("name", .text).notNull()
-                table.column("image", .blob)
-                table.column("imageURL", .jsonb)
-                table.column("group", .text).notNull()
-                table.column("url", .jsonb).notNull()
-                table.column("createdAt", .datetime).notNull()
-                table.column("updatedAt", .datetime).notNull()
-                table.column("provider", .jsonb)
-                table.column("hasUpdatedSinceLaunch", .boolean).notNull().defaults(to: false)
-            }
-        }
-
-        return db
-    }
-
     func testGitHubClientRejectsInvalidInstances() {
         XCTAssertThrowsError(try NetworkManagerGitHub.shared.getClient(instance: ""))
         XCTAssertThrowsError(try NetworkManagerGitHub.shared.getClient(instance: "ftp://github.com"))
@@ -253,51 +210,6 @@ final class ReliabilityTests: XCTestCase {
     func testGitHubClientNormalizesDotComInstance() {
         XCTAssertNoThrow(try NetworkManagerGitHub.shared.getClient(instance: "https://github.com"))
         XCTAssertNoThrow(try NetworkManagerGitHub.shared.getClient(instance: "https://api.github.com"))
-    }
-
-    func testAccountAndMergeRequestCRUDAndCascadeDelete() throws {
-        let db = try makeDatabase()
-
-        var account = Account(token: "token", instance: "https://gitlab.com", provider: .GitLab)
-        let request = UniversalMergeRequest(request: .preview, account: account, provider: .GitLab, type: .authoredMergeRequests)
-
-        try db.write { db in
-            try account.insert(db)
-            var insertedRequest = request
-            insertedRequest.accountsId = account.id
-            try insertedRequest.insert(db)
-
-            let insertedAccounts = try Account.all().fetchCount(db)
-            let insertedRequests = try UniversalMergeRequest.all().fetchCount(db)
-            XCTAssertEqual(insertedAccounts, 1)
-            XCTAssertEqual(insertedRequests, 1)
-
-            if let accountID = account.id {
-                _ = try Account.deleteOne(db, id: accountID)
-            }
-
-            let remainingRequests = try UniversalMergeRequest.all().fetchCount(db)
-            XCTAssertEqual(remainingRequests, 0)
-        }
-    }
-
-    func testLaunchpadRepoCRUD() throws {
-        let db = try makeDatabase()
-        var repo = LaunchpadRepo(
-            id: "repo-1",
-            name: "GitLab",
-            group: "stefkors",
-            url: URL(string: "https://gitlab.com/stefkors/gitlab")!,
-            provider: .GitLab,
-            hasUpdatedSinceLaunch: true
-        )
-
-        try db.write { db in
-            try repo.insert(db)
-            let fetched = try LaunchpadRepo.all().fetchAll(db)
-            XCTAssertEqual(fetched.count, 1)
-            XCTAssertEqual(fetched.first?.name, "GitLab")
-        }
     }
 
     func testAccountSlotPolicyFreeLimit() {
@@ -691,5 +603,88 @@ final class GitLabOAuthTests: XCTestCase {
 
     func testBearerHeaderForAllTokenTypes() {
         XCTAssertEqual(NetworkManagerGitLab.authHeaders(token: "abc"), ["Authorization": "Bearer abc"])
+    }
+}
+
+final class PersistenceTests: XCTestCase {
+    /// In-memory database with the app's own schema
+    private func makeDatabase() throws -> any DatabaseWriter {
+        let database = try GitLabApp.appDatabase()
+        try database.write { db in
+            try Account.insert { Account.Draft(token: "old", instance: "https://gitlab.com", provider: .GitLab) }.execute(db)
+        }
+        return database
+    }
+
+    func testAccountDeleteCascadesToMergeRequests() throws {
+        let database = try makeDatabase()
+        try database.write { db in
+            let account = try XCTUnwrap(try Account.all.fetchOne(db))
+            var request = UniversalMergeRequest.preview
+            request.accountsId = account.id
+            try UniversalMergeRequest.upsert { UniversalMergeRequest.Draft(request) }.execute(db)
+            XCTAssertEqual(try UniversalMergeRequest.all.fetchAll(db).map(\.type), [.authoredMergeRequests])
+
+            try Account.delete(account).execute(db)
+            XCTAssertEqual(try UniversalMergeRequest.all.fetchCount(db), 0)
+        }
+    }
+
+    func testLaunchpadRepoCRUD() throws {
+        let database = try makeDatabase()
+        let url = try XCTUnwrap(URL(string: "https://gitlab.com/stefkors/gitlab"))
+        let repo = LaunchpadRepo(id: "repo-1", name: "GitLab", group: "stefkors", url: url, provider: .GitLab)
+
+        try database.write { db in
+            try LaunchpadRepo.upsert { LaunchpadRepo.Draft(repo) }.execute(db)
+            let fetched = try LaunchpadRepo.all.fetchAll(db)
+            XCTAssertEqual(fetched.map(\.name), ["GitLab"])
+            XCTAssertEqual(fetched.map(\.url), [url])
+
+            try LaunchpadRepo.delete(repo).execute(db)
+            XCTAssertEqual(try LaunchpadRepo.all.fetchCount(db), 0)
+        }
+    }
+
+    func testRotatedTokensArePersistedWithoutLosingMergeRequests() async throws {
+        let database = try makeDatabase()
+        try await database.write { db in
+            var request = UniversalMergeRequest.preview
+            request.accountsId = 1
+            try UniversalMergeRequest.upsert { UniversalMergeRequest.Draft(request) }.execute(db)
+        }
+
+        try await withDependencies {
+            $0.defaultDatabase = database
+        } operation: {
+            let store = OAuthTokenRefresher.Store.database
+            let loaded = try await store.load(1)
+            var account = try XCTUnwrap(loaded)
+            account.token = "new"
+            account.refreshToken = "rt-2"
+            try await store.save(account)
+
+            let saved = try await store.load(1)
+            XCTAssertEqual(saved?.token, "new")
+            XCTAssertEqual(saved?.refreshToken, "rt-2")
+        }
+
+        let requestCount = try await database.read { try UniversalMergeRequest.all.fetchCount($0) }
+        XCTAssertEqual(requestCount, 1)
+    }
+
+    func testSavingTokensDoesNotRestoreDeletedAccount() async throws {
+        let database = try makeDatabase()
+        try await withDependencies {
+            $0.defaultDatabase = database
+        } operation: {
+            let store = OAuthTokenRefresher.Store.database
+            let loaded = try await store.load(1)
+            let account = try XCTUnwrap(loaded)
+            try await database.write { try Account.delete(account).execute($0) }
+            try await store.save(account)
+            let restored = try await store.load(1)
+            XCTAssertNil(restored)
+        }
     }
 }

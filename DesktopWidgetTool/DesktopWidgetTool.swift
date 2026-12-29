@@ -5,6 +5,8 @@
 //  Created by Stef Kors on 06/03/2024.
 //
 
+import AppKit
+import ImageIO
 import WidgetKit
 import SwiftUI
 import GRDB
@@ -15,7 +17,7 @@ import OSLog
 
 /// Shared database accessor for widget extensions
 enum WidgetDatabase {
-    static let dbLogger = Logger(subsystem: "com.stefkors.gitlab", category: "WidgetDatabaseInit")
+    static let logger = Logger(subsystem: "com.stefkors.gitlab", category: "WidgetDatabase")
 
     enum WidgetDatabaseError: LocalizedError {
         case missingDatabase
@@ -54,117 +56,117 @@ enum WidgetDatabase {
         return nil
     }
 
-    /// Get the database path used by the main app
-    static var databasePath: String {
-        resolvedDatabasePath ?? URL.documentsDirectory.appending(component: "db.sqlite").path
-    }
-
     /// Create a read-only database connection for widgets
     static func openDatabase() throws -> DatabaseReader {
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget database initialization starting...")
-        var configuration = Configuration()
-        configuration.foreignKeysEnabled = true
-        configuration.readonly = true
-
-        let path = databasePath
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget database resolved path: \(path, privacy: .public)")
-        let fileExists = FileManager.default.fileExists(atPath: path)
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget database state: file exists = \(fileExists, privacy: .public)")
-        guard fileExists else {
-            WidgetDatabase.dbLogger.error("[MERGERDB] Widget database error: missing database at \(path, privacy: .public)")
+        guard let path = resolvedDatabasePath else {
             throw WidgetDatabaseError.missingDatabase
         }
 
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget database state: opening")
-        do {
-            let reader = try DatabasePool(path: path, configuration: configuration)
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget database state: connection opened")
+        var configuration = Configuration()
+        configuration.readonly = true
+        return try DatabasePool(path: path, configuration: configuration)
+    }
 
-            // Verify the connection is usable and check table counts
-            try reader.read { db in
-                try db.execute(sql: "SELECT 1")
+    // The app writes these tables with SQLiteData, which stores providers, URLs and query types as JSON.
+    // Read them with SQLiteData queries too: GRDB's own `fetchAll(db, sql:)` can't decode those columns.
 
-
-
-                // Check table counts for debugging - use custom tableName properties
-                let accountCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(Account.tableName)") ?? 0
-                WidgetDatabase.dbLogger.info("[MERGERDB] executed sql: SELECT COUNT(*) FROM \(Account.tableName)")
-                let mrCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(UniversalMergeRequest.tableName)") ?? 0
-                WidgetDatabase.dbLogger.info("[MERGERDB] executed sql: SELECT COUNT(*) FROM \(UniversalMergeRequest.tableName)")
-                let repoCount = try Int.fetchOne(db, sql: "SELECT COUNT(*) FROM \(LaunchpadRepo.tableName)") ?? 0
-                WidgetDatabase.dbLogger.info("[MERGERDB] executed sql: SELECT COUNT(*) FROM \(LaunchpadRepo.tableName)")
-            }
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget database state: connected correctly = true")
-
-            return reader
-        } catch {
-            WidgetDatabase.dbLogger.error("[MERGERDB] Widget database error: \(error.localizedDescription, privacy: .public)")
-            throw error
+    /// Fetch merge requests of one type, newest first. Reviews that are already approved are left out.
+    static func fetchMergeRequests(type: QueryType, database: DatabaseReader) throws -> [UniversalMergeRequest] {
+        let requests = try database.read { db in
+            try UniversalMergeRequest.order(by: { $0.createdAt.desc() }).fetchAll(db)
+        }
+        return requests.filter { request in
+            request.type == type && !(type == .reviewRequestedMergeRequests && request.isApproved)
         }
     }
-    
-    /// Fetch merge requests filtered by type
-    static func fetchMergeRequests(
-        type: QueryType,
-        limit: Int? = nil,
-        database: DatabaseReader
-    ) throws -> [UniversalMergeRequest] {
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetching merge requests with type: \(type.rawValue), limit: \(limit ?? 0)")
-        return try database.read { db in
-            // Fetch all merge requests and filter by type in memory
-            var allRequests = try UniversalMergeRequest.fetchAll(db, sql: "SELECT * FROM \(UniversalMergeRequest.tableName)")
-            // var allRequests = try UniversalMergeRequest
-            //     .order(Column("createdAt").desc)
-            //     .fetchAll(db)
-            
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetched \(allRequests.count) total merge requests from database")
-            
-            // Debug: show types of fetched MRs
-            let typeCounts = Dictionary(grouping: allRequests, by: { $0.type }).mapValues { $0.count }
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget MR type distribution: \(typeCounts)")
-            
-            // Filter by type
-            allRequests = allRequests.filter { $0.type == type }
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget filtered to \(allRequests.count) merge requests with type: \(type.rawValue)")
 
-            // Apply limit if specified
-            if let limit = limit {
-                allRequests = Array(allRequests.prefix(limit))
-                WidgetDatabase.dbLogger.info("[MERGERDB] Widget limited to \(allRequests.count) merge requests")
-            }
-            
-            return allRequests
-        }
-    }
-    
     /// Fetch all accounts
     static func fetchAccounts(database: DatabaseReader) throws -> [Account] {
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetching accounts")
-        let accounts = try database.read { db in
-            try Account.fetchAll(db, sql: "SELECT * FROM \(Account.tableName)")
+        try database.read { db in
+            try Account.order(by: { $0.createdAt.desc() }).fetchAll(db)
         }
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetched \(accounts.count) accounts from database")
-        return accounts
     }
-    
-    /// Fetch launchpad repos
-    static func fetchRepos(
-        limit: Int? = nil,
-        database: DatabaseReader
-    ) throws -> [LaunchpadRepo] {
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetching repos with limit: \(limit ?? 0)")
-        return try database.read { db in
-            // var request = LaunchpadRepo.order(Column("updatedAt").desc)
-            let repos = try LaunchpadRepo.fetchAll(db, sql: "SELECT * FROM \(LaunchpadRepo.tableName)")
 
-            // if let limit = limit {
-            //     request = request.limit(limit)
-            // }
-            // 
-            // let repos = try request.fetchAll(db)
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget fetched \(repos.count) repos from database")
-            return repos
+    /// Fetch the most recently updated launchpad repos
+    static func fetchRepos(limit: Int, database: DatabaseReader) throws -> [LaunchpadRepo] {
+        try database.read { db in
+            try LaunchpadRepo.order(by: { $0.updatedAt.desc() }).limit(limit).fetchAll(db)
         }
+    }
+}
+
+/// Loads images while the timeline is built, because widget views can't load them asynchronously.
+enum WidgetImageLoader {
+    private static let session: URLSession = {
+        let configuration = URLSessionConfiguration.default
+        configuration.timeoutIntervalForRequest = 5
+        configuration.timeoutIntervalForResource = 8
+        return URLSession(configuration: configuration)
+    }()
+
+    static func load(_ urls: Set<URL>) async -> [URL: Data] {
+        await withTaskGroup(of: (URL, Data?).self) { group in
+            for url in urls {
+                group.addTask {
+                    let data = try? await session.data(from: url).0
+                    return (url, data.flatMap(thumbnail))
+                }
+            }
+
+            var images: [URL: Data] = [:]
+            for await (url, data) in group {
+                images[url] = data
+            }
+            return images
+        }
+    }
+
+    /// Scales an image down to icon size, widgets have a small memory budget.
+    static func thumbnail(_ data: Data) -> Data? {
+        let options: [CFString: Any] = [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: 96
+        ]
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary) else {
+            return nil
+        }
+        return NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])
+    }
+}
+
+struct SimpleEntry: TimelineEntry {
+    let date: Date
+    var mergeRequests: [UniversalMergeRequest] = []
+    var accounts: [Account] = []
+    var repos: [LaunchpadRepo] = []
+    var selectedView: QueryType = .authoredMergeRequests
+    /// Avatars and repo images, keyed by their URL
+    var images: [URL: Data] = [:]
+    /// False when the app's database is missing or can't be read
+    var isDatabaseAvailable: Bool = true
+}
+
+extension SimpleEntry {
+    static let preview = sample(for: .authoredMergeRequests)
+
+    /// Sample content for placeholders and the widget gallery
+    static func sample(for selectedView: QueryType) -> SimpleEntry {
+        let requests: [UniversalMergeRequest] = switch selectedView {
+        case .reviewRequestedMergeRequests:
+            [.preview2, .previewGitHub, .previewConflicts, .previewManualDeploy]
+        default:
+            [.preview, .preview2, .preview4, .previewGitHub]
+        }
+
+        return SimpleEntry(
+            date: .now,
+            mergeRequests: requests,
+            accounts: [.preview],
+            repos: [.preview, .preview2, .preview3],
+            selectedView: selectedView
+        )
     }
 }
 
@@ -172,104 +174,49 @@ struct Provider: TimelineProvider {
     var selectedView: QueryType
 
     func placeholder(in context: Context) -> SimpleEntry {
-        SimpleEntry(
-            date: Date(),
-            mergeRequests: [.preview, .preview, .preview, .preview],
-            accounts: [.preview],
-            repos: [],
-            selectedView: .authoredMergeRequests
-        )
+        .sample(for: selectedView)
     }
 
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> Void) {
         Task {
             let entry = await loadEntry()
-            completion(entry)
+            // Show what the widget looks like in the gallery before an account is connected
+            completion(context.isPreview && entry.accounts.isEmpty ? .sample(for: selectedView) : entry)
         }
     }
 
     func getTimeline(in context: Context, completion: @escaping (Timeline<SimpleEntry>) -> Void) {
         Task {
-            let now = Date.now
             let entry = await loadEntry()
-            
             // Refresh every 15 minutes for timely updates, or sooner if no data
-            let refreshInterval: TimeInterval = entry.mergeRequests.isEmpty && entry.accounts.isEmpty ? 5 * 60 : 15 * 60
-            let nextUpdate = Calendar.current.date(byAdding: .second, value: Int(refreshInterval), to: now) ?? now.addingTimeInterval(refreshInterval)
-            let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-            completion(timeline)
+            let refreshInterval: TimeInterval = entry.accounts.isEmpty ? 5 * 60 : 15 * 60
+            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(refreshInterval))))
         }
     }
-    
-    /// Load entry data from database
+
     private func loadEntry() async -> SimpleEntry {
-        WidgetDatabase.dbLogger.info("[MERGERDB] Widget loadEntry starting for selectedView: \(selectedView.rawValue)")
         do {
             let database = try WidgetDatabase.openDatabase()
-            let accounts = try await database.read { db in
-                try Account.order(Column("createdAt").desc).fetchAll(db)
+            let accounts = try WidgetDatabase.fetchAccounts(database: database)
+            let mergeRequests = try WidgetDatabase.fetchMergeRequests(type: selectedView, database: database)
+
+            let avatars = mergeRequests.prefix(MergeRequestWidgetList.maxRows).flatMap { request in
+                let account = accounts.first { $0.id == request.accountsId }
+                return (request.approvals ?? []).compactMap { $0.pictureURL(for: account) }
             }
 
-            // Fetch data based on widget type
-            let mergeRequests: [UniversalMergeRequest]
-            let repos: [LaunchpadRepo]
-            
-            if selectedView == .authoredMergeRequests || selectedView == .reviewRequestedMergeRequests {
-                // For MR widgets, fetch merge requests filtered by type
-                // Limit based on widget size needs (we'll show up to 5-10 items)
-                let limit = 25 // Fetch a bit more than needed for filtering
-                mergeRequests = try WidgetDatabase.fetchMergeRequests(
-                    type: selectedView,
-                    limit: limit,
-                    database: database
-                )
-                // Fetch repos for context (limit to most recent)
-                repos = try WidgetDatabase.fetchRepos(limit: 10, database: database)
-            } else {
-                // For launchpad widget, fetch repos
-                mergeRequests = []
-                repos = try WidgetDatabase.fetchRepos(limit: 20, database: database)
-            }
-            
-            WidgetDatabase.dbLogger.info("[MERGERDB] Widget loadEntry completed: \(accounts.count) accounts, \(mergeRequests.count) MRs, \(repos.count) repos")
-            
             return SimpleEntry(
-                date: Date.now,
+                date: .now,
                 mergeRequests: mergeRequests,
                 accounts: accounts,
-                repos: repos,
-                selectedView: selectedView
+                selectedView: selectedView,
+                images: await WidgetImageLoader.load(Set(avatars))
             )
         } catch {
-            // Return empty data on error - widgets will show empty state
-            WidgetDatabase.dbLogger.error("[MERGERDB] Widget loadEntry failed: \(error.localizedDescription, privacy: .public)")
-            return SimpleEntry(
-                date: Date.now,
-                mergeRequests: [],
-                accounts: [],
-                repos: [],
-                selectedView: selectedView
-            )
+            WidgetDatabase.logger.error("Loading merge requests failed: \(String(describing: error), privacy: .public)")
+            return SimpleEntry(date: .now, selectedView: selectedView, isDatabaseAvailable: false)
         }
     }
-}
-
-struct SimpleEntry: TimelineEntry {
-    let date: Date
-    let mergeRequests: [UniversalMergeRequest]
-    let accounts: [Account]
-    let repos: [LaunchpadRepo]
-    let selectedView: QueryType
-}
-
-extension SimpleEntry {
-    static let preview = SimpleEntry(
-        date: .distantFuture,
-        mergeRequests: [.preview, .preview, .preview, .preview],
-        accounts: [.preview],
-        repos: [],
-        selectedView: .authoredMergeRequests
-    )
 }
 
 struct AuthoredMergeRequestWidget: Widget {
@@ -279,6 +226,7 @@ struct AuthoredMergeRequestWidget: Widget {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .containerBackground(.thickMaterial, for: .widget)
                 .isInWidget(true)
+                .environment(\.widgetImages, entry.images)
         }
         .configurationDisplayName("Authored Merge Requests")
         .description("All your Authored Merge Requests directly visible.")
@@ -293,6 +241,7 @@ struct ReviewRequestedMergeRequestWidget: Widget {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .containerBackground(.thickMaterial, for: .widget)
                 .isInWidget(true)
+                .environment(\.widgetImages, entry.images)
         }
         .configurationDisplayName("Review Requested Merge Requests")
         .description("Merge Requests you should review.")
@@ -307,6 +256,7 @@ struct LaunchPadWidget: Widget {
                 .frame(maxHeight: .infinity, alignment: .top)
                 .containerBackground(.thickMaterial, for: .widget)
                 .isInWidget(true)
+                .environment(\.widgetImages, entry.images)
         }
         .configurationDisplayName("Repo Launchpad")
         .description("Quick access to your recently used Repositories")
@@ -317,57 +267,44 @@ struct LaunchPadWidget: Widget {
 /// Specialized provider for LaunchPad widget that only loads repos
 struct LaunchPadProvider: TimelineProvider {
     func placeholder(in context: Context) -> SimpleEntry {
-        SimpleEntry(
-            date: Date(),
-            mergeRequests: [],
-            accounts: [.preview],
-            repos: [.preview, .preview2, .preview3],
-            selectedView: .authoredMergeRequests
-        )
+        .preview
     }
-    
+
     func getSnapshot(in context: Context, completion: @escaping (SimpleEntry) -> Void) {
         Task {
             let entry = await loadEntry()
-            completion(entry)
+            completion(context.isPreview && entry.repos.isEmpty ? .preview : entry)
         }
     }
-    
+
     func getTimeline(in context: Context, completion: @escaping (Timeline<SimpleEntry>) -> Void) {
         Task {
-            let now = Date.now
             let entry = await loadEntry()
-            
             // Refresh every 30 minutes for launchpad, or sooner if no repos
             let refreshInterval: TimeInterval = entry.repos.isEmpty ? 10 * 60 : 30 * 60
-            let nextUpdate = Calendar.current.date(byAdding: .second, value: Int(refreshInterval), to: now) ?? now.addingTimeInterval(refreshInterval)
-            let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-            completion(timeline)
+            completion(Timeline(entries: [entry], policy: .after(.now.addingTimeInterval(refreshInterval))))
         }
     }
-    
+
     private func loadEntry() async -> SimpleEntry {
         do {
             let database = try WidgetDatabase.openDatabase()
             let accounts = try WidgetDatabase.fetchAccounts(database: database)
-            let repos = try WidgetDatabase.fetchRepos(limit: 20, database: database)
-            
+            var repos = try WidgetDatabase.fetchRepos(limit: MediumLaunchPadWidgetView.maxItems, database: database)
+            for index in repos.indices {
+                repos[index].image = repos[index].image.flatMap(WidgetImageLoader.thumbnail)
+            }
+            let remoteImages = repos.filter { $0.image == nil }.compactMap { URL(string: $0.imageURL) }
+
             return SimpleEntry(
-                date: Date.now,
-                mergeRequests: [],
+                date: .now,
                 accounts: accounts,
                 repos: repos,
-                selectedView: .authoredMergeRequests
+                images: await WidgetImageLoader.load(Set(remoteImages))
             )
         } catch {
-            print("LaunchPad widget database error: \(error.localizedDescription)")
-            return SimpleEntry(
-                date: Date.now,
-                mergeRequests: [],
-                accounts: [],
-                repos: [],
-                selectedView: .authoredMergeRequests
-            )
+            WidgetDatabase.logger.error("Loading repos failed: \(String(describing: error), privacy: .public)")
+            return SimpleEntry(date: .now, isDatabaseAvailable: false)
         }
     }
 }

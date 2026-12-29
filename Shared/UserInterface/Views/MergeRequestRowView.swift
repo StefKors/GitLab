@@ -16,9 +16,33 @@ struct MergeRequestRowView: View {
 
     @Environment(\.openURL) private var openURL
     @Environment(\.dismissWindow) private var dismissWindow
+    @Environment(\.isInWidget) private var isInWidget
     @State private var isHoveringRow: Bool = false
 
     var body: some View {
+        if isInWidget {
+            widgetRow
+        } else {
+            interactiveRow
+        }
+    }
+
+    /// Widgets don't run button actions, only links are interactive
+    @ViewBuilder
+    private var widgetRow: some View {
+        let content = MergeRequestRowContent(rowModel: rowModel, isHoveringRow: false)
+            .padding(.vertical, 5)
+            .contentShape(Rectangle())
+
+        if let requestURL = rowModel.requestURL {
+            Link(destination: requestURL) { content }
+                .buttonStyle(.plain)
+        } else {
+            content
+        }
+    }
+
+    private var interactiveRow: some View {
         Button {
             openLink(rowModel.requestURL)
         } label: {

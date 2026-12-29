@@ -15,15 +15,20 @@ struct LaunchPadWidgetEntryView: View {
 
     @ViewBuilder
     var body: some View {
-        switch family {
-        case .systemSmall:
-            SmallLaunchPadWidgetView(repos: entry.repos)
+        if !entry.isDatabaseAvailable {
+            WidgetEmptyStateView(systemImage: "arrow.clockwise", title: "Open Merger to load your repositories")
+        } else if entry.accounts.isEmpty {
+            WidgetEmptyStateView(systemImage: "person.crop.circle.badge.plus", title: "Connect your first account")
+        } else if entry.repos.isEmpty {
+            WidgetEmptyStateView(systemImage: "folder", title: "No repositories yet")
+        } else {
+            switch family {
+            case .systemSmall:
+                SmallLaunchPadWidgetView(repos: entry.repos)
 
-        case .systemMedium:
-            MediumLaunchPadWidgetView(repos: entry.repos)
-
-        default:
-            MediumLaunchPadWidgetView(repos: entry.repos)
+            default:
+                MediumLaunchPadWidgetView(repos: entry.repos)
+            }
         }
     }
 }

@@ -37,7 +37,7 @@ struct HorizontalMergeRequestSubRowView: View, Equatable {
                 DiscussionCountIcon(count: count, provider: request.provider)
             }
 
-            MergeStatusView(request: request)
+            MergeStatusView(request: request, account: account)
 
             if let pipeline = request.mergeRequest?.headPipeline {
                 EquatablePipelineView(pipeline: pipeline, instance: instance, isHoveringRow: isHoveringRow)

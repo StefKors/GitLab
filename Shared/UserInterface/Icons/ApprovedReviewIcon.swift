@@ -13,6 +13,16 @@ typealias PlatformImage = NSImage
 
 import SwiftUI
 
+extension Image {
+    init(platformImage: PlatformImage) {
+#if os(iOS)
+        self.init(uiImage: platformImage)
+#elseif os(macOS)
+        self.init(nsImage: platformImage)
+#endif
+    }
+}
+
 struct ApprovedReviewIcon: View {
     @Environment(\.colorScheme) private var colorScheme
     var approvedBy: [Approval]

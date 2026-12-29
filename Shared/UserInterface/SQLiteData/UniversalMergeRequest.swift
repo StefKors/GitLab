@@ -6,11 +6,10 @@
 //
 
 import Foundation
-import GRDB
 import SQLiteData
 
 @Table
-struct UniversalMergeRequest: FetchableRecord, Identifiable, Equatable, Codable, MutablePersistableRecord {
+struct UniversalMergeRequest: Identifiable, Equatable, Codable {
     var id: String
     var requestID: String
     

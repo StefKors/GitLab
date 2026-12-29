@@ -98,6 +98,13 @@ struct UserInterface: View {
             let listPublishID = OSSignpostID(log: perfLog)
             os_signpost(.event, log: perfLog, name: "list_data_published", signpostID: listPublishID)
         }
+        .onChange(of: repos) { _, _ in
+            reloadLaunchpadWidgetIfNeeded()
+        }
+        .onChange(of: accounts.map(\.id)) { _, _ in
+            reloadMergeRequestWidgetsIfNeeded()
+            reloadLaunchpadWidgetIfNeeded()
+        }
         .task(id: "once") {
             guard !isPreview else { return }
             let startupSignpostID = OSSignpostID(log: perfLog)
@@ -339,7 +346,7 @@ struct UserInterface: View {
                                     let repoToUpdate = updatedRepo
                                     do {
                                         try await database.write { db in
-                                            try repoToUpdate.update(db)
+                                            try LaunchpadRepo.upsert(LaunchpadRepo.Draft(repoToUpdate)).execute(db)
                                         }
                                     } catch {
                                         reportPersistenceFailure("[GitLab] Failed to update repo \(updatedRepo.name)", error: error)
@@ -364,9 +371,6 @@ struct UserInterface: View {
                                 } catch {
                                     reportPersistenceFailure("[GitLab] Failed to insert repo \(repo.name)", error: error)
                                 }
-                                
-                                // Request widget refresh when repos are updated
-                                reloadLaunchpadWidgetIfNeeded()
                             }
                         }
                     }
@@ -417,14 +421,11 @@ struct UserInterface: View {
                             let repoToUpdate = updatedRepo
                             do {
                                 try await database.write { db in
-                                    try repoToUpdate.update(db)
+                                    try LaunchpadRepo.upsert(LaunchpadRepo.Draft(repoToUpdate)).execute(db)
                                 }
                             } catch {
                                 reportPersistenceFailure("[GitHub] Failed to update repo \(updatedRepo.name)", error: error)
                             }
-                            
-                            // Request widget refresh when repos are updated
-                            reloadLaunchpadWidgetIfNeeded()
                         }
                     } else {
                         // Insert new repo
@@ -447,9 +448,6 @@ struct UserInterface: View {
                         } catch {
                             reportPersistenceFailure("[GitHub] Failed to insert repo \(repo.name)", error: error)
                         }
-                        
-                        // Request widget refresh when repos are updated
-                        reloadLaunchpadWidgetIfNeeded()
                     }
                 }
             }
@@ -569,16 +567,17 @@ struct UserInterface: View {
 
 @MainActor
 private final class WidgetTimelineReloader: ObservableObject {
-    private var lastReloadAt: [String: Date] = [:]
-    private let cooldown: TimeInterval = 5
+    private var pendingReloads: Set<String> = []
+    private let delay: Duration = .seconds(2)
 
+    /// Groups changes that arrive shortly after each other into one reload, without dropping the last one.
     func scheduleReload(kind: String) {
-        let now = Date.now
-        if let previous = lastReloadAt[kind], now.timeIntervalSince(previous) < cooldown {
-            return
+        guard pendingReloads.insert(kind).inserted else { return }
+        Task {
+            try? await Task.sleep(for: delay)
+            pendingReloads.remove(kind)
+            WidgetCenter.shared.reloadTimelines(ofKind: kind)
         }
-        lastReloadAt[kind] = now
-        WidgetCenter.shared.reloadTimelines(ofKind: kind)
     }
 }
 

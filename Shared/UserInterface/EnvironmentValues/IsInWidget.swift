@@ -17,6 +17,9 @@ extension EnvironmentValues {
         get { self[IsInWidgetKey.self] }
         set { self[IsInWidgetKey.self] = newValue }
     }
+
+    /// Images loaded ahead of time, keyed by URL. Widget views can't load images themselves.
+    @Entry var widgetImages: [URL: Data] = [:]
 }
 
 extension View {

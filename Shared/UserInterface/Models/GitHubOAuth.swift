@@ -213,13 +213,13 @@ actor OAuthTokenRefresher {
         static let database = Store(
             load: { id in
                 @Dependency(\.defaultDatabase) var database
-                return try await database.read { db in try Account.fetchOne(db, key: id) }
+                return try await database.read { db in try Account.find(Optional(id)).fetchOne(db) }
             },
             save: { account in
                 @Dependency(\.defaultDatabase) var database
                 try await database.write { db in
-                    var account = account
-                    try account.update(db)
+                    // Update instead of upsert: an account deleted during the refresh must stay deleted
+                    try Account.update(account).execute(db)
                 }
             }
         )

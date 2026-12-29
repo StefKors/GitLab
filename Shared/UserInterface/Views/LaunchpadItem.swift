@@ -90,7 +90,7 @@ struct LaunchpadItem: View {
                 _ = withAnimation(.smooth) {
                     Task {
                         try await database.write { db in
-                            try model.repo.delete(db)
+                            try LaunchpadRepo.delete(model.repo).execute(db)
                         }
                     }
                 }
@@ -129,7 +129,7 @@ struct LaunchpadItem: View {
     }
 }
 
-private struct LaunchpadItemContent: View, Equatable {
+struct LaunchpadItemContent: View, Equatable {
     let model: LaunchpadItemModel
 
     var body: some View {

@@ -9,33 +9,34 @@ import SwiftUI
 import NukeUI
 import Nuke
 
+extension Approval {
+    /// GitLab returns uploaded avatars as a path relative to the instance
+    func pictureURL(for account: Account?) -> URL? {
+        if let picture, picture.host() == nil, let instance = account?.instance {
+            return URL(string: instance + picture.absoluteString) ?? picture
+        }
+
+        return picture
+    }
+}
+
 struct UserAvatarView: View {
     let author: Approval
     let account: Account?
 
     @Environment(\.isInWidget) private var isInWidget
 
-    private var url: URL? {
-        if let picture = author.picture,
-           picture.host() == nil,
-           let instance = account?.instance,
-           let fullURL = URL(string: instance + picture.absoluteString) {
-            return fullURL
-        }
+    @Environment(\.widgetImages) private var widgetImages
 
-        return author.picture
+    private var url: URL? {
+        author.pictureURL(for: account)
     }
 
     var body: some View {
         VStack {
-            if isInWidget, let avatarUrl = url, let data = try? Data(contentsOf: avatarUrl), let image = PlatformImage(data: data) {
-#if os(iOS)
-                Image(uiImage: image)
+            if isInWidget, let avatarUrl = url, let data = widgetImages[avatarUrl], let image = PlatformImage(data: data) {
+                Image(platformImage: image)
                     .resizable()
-#elseif os(macOS)
-                Image(nsImage: image)
-                    .resizable()
-#endif
             } else {
                 // Previously we used account.instace to create the base url
                 LazyImage(url: url) { state in

@@ -13,6 +13,15 @@ import Nuke
 struct LaunchpadImage: View {
     let repo: LaunchpadRepo
 
+    @Environment(\.isInWidget) private var isInWidget
+    @Environment(\.widgetImages) private var widgetImages
+
+    private var widgetImage: PlatformImage? {
+        guard isInWidget else { return nil }
+        let data = repo.image ?? URL(string: repo.imageURL).flatMap { widgetImages[$0] }
+        return data.flatMap(PlatformImage.init(data:))
+    }
+
     private var url: URL? {
         if let image = repo.image {
             return URL(string: "data:image/png;base64," + image.base64EncodedString())
@@ -39,19 +48,31 @@ struct LaunchpadImage: View {
             .padding(2)
     }
 
+    private func icon(_ image: Image) -> some View {
+        image
+            .resizable()
+            .mask {
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .padding(2)
+            }
+    }
+
     var body: some View {
         HStack {
-            LazyImage(url: url) { state in
-                if let image = state.image {
-                    image
-                        .resizable()
-                        .transition(.opacity.combined(with: .scale).combined(with: .blurReplace))
-                        .mask {
-                            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                                .padding(2)
-                        }
+            if isInWidget {
+                if let widgetImage {
+                    icon(Image(platformImage: widgetImage))
                 } else {
                     placeholder
+                }
+            } else {
+                LazyImage(url: url) { state in
+                    if let image = state.image {
+                        icon(image)
+                            .transition(.opacity.combined(with: .scale).combined(with: .blurReplace))
+                    } else {
+                        placeholder
+                    }
                 }
             }
         }

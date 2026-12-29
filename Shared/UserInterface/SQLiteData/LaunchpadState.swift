@@ -7,11 +7,10 @@
 
 import Foundation
 import SwiftUI
-import GRDB
 import SQLiteData
 
 @Table
-struct LaunchpadRepo: FetchableRecord, Identifiable, Equatable, Codable, MutablePersistableRecord {
+struct LaunchpadRepo: Identifiable, Equatable, Codable {
     var id: String
     var name: String
     var image: Data?
